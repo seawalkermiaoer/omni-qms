@@ -1,0 +1,79 @@
+import { describe, expect, it, vi } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { CapaPlanForm } from '@/features/capa/CapaPlanForm'
+
+async function fillValidPlan() {
+  await userEvent.type(screen.getByLabelText('CAPA 标题'), '冷链偏离 CAPA')
+  await userEvent.type(screen.getByLabelText('根因'), '转运车保温失效')
+  await userEvent.type(screen.getByLabelText('判定标准'), '观察窗口内无再次偏离')
+  await userEvent.type(screen.getByLabelText('度量指标'), 'excursion_count')
+  await userEvent.type(screen.getByLabelText('观察窗口开始'), '2026-11-01T00:00:00Z')
+  await userEvent.type(screen.getByLabelText('观察窗口结束'), '2026-12-01T00:00:00Z')
+  await userEvent.type(screen.getByLabelText('责任人'), 'actor-qa')
+  await userEvent.type(screen.getByLabelText('审核人'), 'actor-director')
+  await userEvent.type(screen.getByLabelText('到期日'), '2026-12-31T00:00:00Z')
+  await userEvent.type(screen.getByLabelText('根因证据编号 1'), 'source-1')
+  await userEvent.type(screen.getByLabelText('根因证据版本 1'), '1')
+}
+
+describe('CAPA 计划', () => {
+  it('缺少判定标准或根因证据时不可提交', async () => {
+    const onSubmit = vi.fn()
+    render(<CapaPlanForm eventId="event-1" onSubmit={onSubmit} />)
+
+    await userEvent.click(screen.getByRole('button', { name: '提交 CAPA 计划' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('缺少有效性判定标准')
+    expect(screen.getByRole('alert')).toHaveTextContent('必须附根因证据')
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('审核人必须独立于责任人', async () => {
+    const onSubmit = vi.fn()
+    render(<CapaPlanForm eventId="event-1" onSubmit={onSubmit} />)
+
+    await fillValidPlan()
+    await userEvent.clear(screen.getByLabelText('审核人'))
+    await userEvent.type(screen.getByLabelText('审核人'), 'actor-qa')
+    await userEvent.click(screen.getByRole('button', { name: '提交 CAPA 计划' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('审核人必须独立于责任人')
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('观察窗口必须有序', async () => {
+    const onSubmit = vi.fn()
+    render(<CapaPlanForm eventId="event-1" onSubmit={onSubmit} />)
+
+    await fillValidPlan()
+    await userEvent.clear(screen.getByLabelText('观察窗口结束'))
+    await userEvent.type(screen.getByLabelText('观察窗口结束'), '2026-10-01T00:00:00Z')
+    await userEvent.click(screen.getByRole('button', { name: '提交 CAPA 计划' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('观察窗口必须有序')
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('完整计划提交给上层', async () => {
+    const onSubmit = vi.fn()
+    render(<CapaPlanForm eventId="event-1" onSubmit={onSubmit} />)
+
+    await fillValidPlan()
+    await userEvent.click(screen.getByRole('button', { name: '提交 CAPA 计划' }))
+
+    expect(onSubmit).toHaveBeenCalledWith({
+      eventId: 'event-1',
+      title: '冷链偏离 CAPA',
+      rootCause: '转运车保温失效',
+      rootCauseEvidence: [{ refType: 'SOURCE_RECORD_VERSION', refId: 'source-1', version: '1' }],
+      criteria: '观察窗口内无再次偏离',
+      metric: 'excursion_count',
+      observationWindowStart: '2026-11-01T00:00:00Z',
+      observationWindowEnd: '2026-12-01T00:00:00Z',
+      ownerActorId: 'actor-qa',
+      reviewerActorId: 'actor-director',
+      dueDate: '2026-12-31T00:00:00Z',
+    })
+  })
+})

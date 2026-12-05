@@ -1,0 +1,51 @@
+[workspace]
+resolver = "2"
+members = ["crates/qms-kernel", "crates/qms-api"]
+
+# The bundled rustup windows-gnu toolchain ships dlltool but no GNU assembler,
+# so rustc cannot build `raw-dylib` import libraries. This vendored copy of
+# windows-link declares plain `#[link(name = ...)]` imports, which resolve
+# against the import libraries that ship with the toolchain.
+[patch.crates-io]
+windows-link = { path = "vendor/windows-link" }
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+uuid = { version = "1.11", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+sm3 = "0.4"
+thiserror = "2.0"
+axum = { version = "0.8", default-features = false, features = [
+    "http1",
+    "json",
+    "query",
+    "tokio",
+    "tracing",
+] }
+tokio = { version = "1.42", features = ["macros", "rt-multi-thread", "net", "signal", "time"] }
+sqlx = { version = "0.8", default-features = false, features = [
+    "runtime-tokio",
+    "postgres",
+    "uuid",
+    "chrono",
+    "json",
+    "macros",
+    "migrate",
+] }
+argon2 = { version = "0.5", features = ["std"] }
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+
+[profile.dev]
+debug = 1
+
+[profile.test]
+opt-level = 0

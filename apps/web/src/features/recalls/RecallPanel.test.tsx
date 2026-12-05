@@ -1,0 +1,114 @@
+import { describe, expect, it, vi } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { RecallPanel } from '@/features/recalls/RecallPanel'
+import type { RecallCase } from '@/shared/types'
+
+const recall: RecallCase = {
+  id: 'recall-1',
+  recallLevel: 'LEVEL_2',
+  scope: 'LOT-2026-0001 and downstream',
+  startedAt: '2026-12-05T00:00:00Z',
+}
+
+async function fillRow(index: number, lotRef: string, quantity: string, category: string) {
+  await userEvent.type(screen.getByLabelText(`批号 ${index}`), lotRef)
+  await userEvent.type(screen.getByLabelText(`数量 ${index}`), quantity)
+  await userEvent.selectOptions(screen.getByLabelText(`去向 ${index}`), category)
+}
+
+describe('召回数量平衡', () => {
+  it('按批号分配且合计等于受影响数量时显示已平衡', async () => {
+    const onSubmit = vi.fn()
+    render(<RecallPanel recall={recall} onSubmitQuantities={onSubmit} asOf="2026-12-05T01:00:00Z" />)
+
+    await userEvent.type(screen.getByLabelText('受影响数量'), '200')
+    await fillRow(1, 'LOT-A', '100', 'INVENTORY_HELD')
+    await userEvent.click(screen.getByRole('button', { name: '新增批号' }))
+    await fillRow(2, 'LOT-B', '50', 'RECOVERED_PENDING_DISPOSAL')
+    await userEvent.click(screen.getByRole('button', { name: '新增批号' }))
+    await fillRow(3, 'LOT-C', '50', 'UNRECOVERED')
+
+    expect(screen.getByText('已平衡')).toBeInTheDocument()
+    expect(screen.getByText('合计 200')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: '提交数量核对' }))
+
+    expect(onSubmit).toHaveBeenCalledWith({
+      recallId: 'recall-1',
+      asOf: '2026-12-05T01:00:00Z',
+      affectedQuantity: 200,
+      unit: 'kg',
+      allocations: [
+        { lotRef: 'LOT-A', quantity: 100, unit: 'kg', category: 'INVENTORY_HELD' },
+        { lotRef: 'LOT-B', quantity: 50, unit: 'kg', category: 'RECOVERED_PENDING_DISPOSAL' },
+        { lotRef: 'LOT-C', quantity: 50, unit: 'kg', category: 'UNRECOVERED' },
+      ],
+      explanations: [],
+    })
+  })
+
+  it('存在差异时必须给出具名说明才能提交', async () => {
+    const onSubmit = vi.fn()
+    render(<RecallPanel recall={recall} onSubmitQuantities={onSubmit} asOf="2026-12-05T01:00:00Z" />)
+
+    await userEvent.type(screen.getByLabelText('受影响数量'), '260')
+    await fillRow(1, 'LOT-A', '100', 'INVENTORY_HELD')
+    await userEvent.click(screen.getByRole('button', { name: '新增批号' }))
+    await fillRow(2, 'LOT-B', '50', 'DISPOSED')
+
+    expect(screen.getByText('差异 110')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '提交数量核对' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('差异必须给出具名说明')
+    expect(onSubmit).not.toHaveBeenCalled()
+
+    await userEvent.type(screen.getByLabelText('差异说明'), '承运回执尚未与 WMS 对账')
+    await userEvent.type(screen.getByLabelText('具名责任人'), 'warehouse-lead@example.test')
+    await userEvent.click(screen.getByRole('button', { name: '提交数量核对' }))
+
+    expect(onSubmit).toHaveBeenCalledWith({
+      recallId: 'recall-1',
+      asOf: '2026-12-05T01:00:00Z',
+      affectedQuantity: 260,
+      unit: 'kg',
+      allocations: [
+        { lotRef: 'LOT-A', quantity: 100, unit: 'kg', category: 'INVENTORY_HELD' },
+        { lotRef: 'LOT-B', quantity: 50, unit: 'kg', category: 'DISPOSED' },
+      ],
+      explanations: [
+        {
+          difference: 110,
+          reason: '承运回执尚未与 WMS 对账',
+          namedOwner: 'warehouse-lead@example.test',
+        },
+      ],
+    })
+  })
+
+  it('拒绝负数与非整数数量', async () => {
+    const onSubmit = vi.fn()
+    render(<RecallPanel recall={recall} onSubmitQuantities={onSubmit} />)
+
+    await userEvent.type(screen.getByLabelText('受影响数量'), '10')
+    await fillRow(1, 'LOT-A', '-3', 'DISPOSED')
+    await userEvent.click(screen.getByRole('button', { name: '提交数量核对' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('召回数量必须为非负整数')
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('同一批号重复分配时拒绝提交', async () => {
+    const onSubmit = vi.fn()
+    render(<RecallPanel recall={recall} onSubmitQuantities={onSubmit} />)
+
+    await userEvent.type(screen.getByLabelText('受影响数量'), '200')
+    await fillRow(1, 'LOT-A', '100', 'INVENTORY_HELD')
+    await userEvent.click(screen.getByRole('button', { name: '新增批号' }))
+    await fillRow(2, 'LOT-A', '100', 'DISPOSED')
+    await userEvent.click(screen.getByRole('button', { name: '提交数量核对' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('同一批号不能重复分配')
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+})

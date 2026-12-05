@@ -1,0 +1,10 @@
+/target/
+node_modules/
+dist/
+playwright-report/
+test-results/
+*.tsbuildinfo
+/.tools/
+/docs
+.env
+*.log

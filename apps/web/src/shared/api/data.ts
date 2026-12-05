@@ -1,0 +1,63 @@
+import type { SignInput } from '@/features/events/SignaturePanel'
+import type {
+  ActorType,
+  AuditVerifyResult,
+  AutoOqReport,
+  Capa,
+  CapaPlanInput,
+  ContainmentAction,
+  CreateContainmentInput,
+  CreateRecallInput,
+  EffectivenessInput,
+  EffectivenessResult,
+  EventStatus,
+  QualityEvent,
+  RecallBalanceResult,
+  RecallCase,
+  RecallQuantitiesInput,
+} from '@/shared/types'
+
+export interface AuditEntry {
+  id: string
+  action: string
+  category: string
+  actorKind: ActorType
+  objectId: string
+  occurredAt: string | null
+  payload: Record<string, unknown>
+}
+
+export interface ReviseEventInput {
+  eventId: string
+  version: number
+  description: string
+  reasonForChange: string
+}
+
+export interface SignEventInput extends SignInput {
+  eventId: string
+}
+
+export interface TransitionEventInput {
+  eventId: string
+  toState: EventStatus
+  reason: string
+}
+
+export interface QmsDataApi {
+  listEvents(): Promise<QualityEvent[]>
+  getEvent(eventId: string): Promise<QualityEvent>
+  reviseEvent(input: ReviseEventInput): Promise<void>
+  signEvent(input: SignEventInput): Promise<void>
+  transitionEvent(input: TransitionEventInput): Promise<void>
+  listContainmentActions(eventId: string): Promise<ContainmentAction[]>
+  createContainmentAction(input: CreateContainmentInput): Promise<ContainmentAction>
+  listAuditEntries(objectId: string): Promise<AuditEntry[]>
+  verifyAuditChain(): Promise<AuditVerifyResult>
+  runAutoOq(): Promise<AutoOqReport>
+  createCapa(input: CapaPlanInput): Promise<Capa>
+  submitCapaEffectiveness(input: EffectivenessInput): Promise<EffectivenessResult>
+  createRecall(input: CreateRecallInput): Promise<RecallCase>
+  listRecalls(): Promise<RecallCase[]>
+  submitRecallQuantities(input: RecallQuantitiesInput): Promise<RecallBalanceResult>
+}
