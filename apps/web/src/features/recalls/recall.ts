@@ -15,12 +15,19 @@ export const recallCategories: RecallCategory[] = [
   'UNRECOVERED',
 ]
 
+export class RecallValidationError extends Error {
+  constructor(readonly key: string) {
+    super(key)
+    this.name = 'RecallValidationError'
+  }
+}
+
 export function calculateAllocationBalance(
   affected: number,
   allocations: LotAllocation[],
 ): AllocationBalance {
   if (!Number.isInteger(affected) || affected < 0) {
-    throw new Error('召回数量必须为非负整数')
+    throw new RecallValidationError('recalls.validation.quantity')
   }
 
   const categories: Record<RecallCategory, number> = {
@@ -34,11 +41,11 @@ export function calculateAllocationBalance(
 
   for (const allocation of allocations) {
     const lotRef = allocation.lotRef.trim()
-    if (lotRef === '') throw new Error('批号不能为空')
-    if (seen.has(lotRef)) throw new Error('同一批号不能重复分配')
+    if (lotRef === '') throw new RecallValidationError('recalls.validation.lotRequired')
+    if (seen.has(lotRef)) throw new RecallValidationError('recalls.validation.duplicateLot')
     seen.add(lotRef)
     if (!Number.isInteger(allocation.quantity) || allocation.quantity < 0) {
-      throw new Error('召回数量必须为非负整数')
+      throw new RecallValidationError('recalls.validation.quantity')
     }
     categories[allocation.category] += allocation.quantity
   }

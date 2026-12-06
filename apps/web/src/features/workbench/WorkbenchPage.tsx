@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AuditVerifyPanel } from '@/features/audit/AuditVerifyPanel'
-import { AutoOqPanel } from '@/features/autooq/AutoOqPanel'
+import { formatDateTime, translateError, useTranslation } from '@/shared/i18n'
 import { CapaSection } from '@/features/capa/CapaSection'
 import { ContainmentPanel } from '@/features/containment/ContainmentPanel'
 import { ContainmentForm } from '@/features/containment/ContainmentForm'
@@ -9,7 +8,6 @@ import { EventWorkbench } from '@/features/events/EventWorkbench'
 import { SignaturePanel } from '@/features/events/SignaturePanel'
 import { TransitionPanel } from '@/features/events/TransitionPanel'
 import { blockerLabel } from '@/features/events/closure'
-import { RecallSection } from '@/features/recalls/RecallSection'
 import type { QmsDataApi, ReviseEventInput, SignEventInput, TransitionEventInput } from '@/shared/api/data'
 import type { ActorType, CreateContainmentInput } from '@/shared/types'
 
@@ -19,6 +17,7 @@ export interface WorkbenchPageProps {
 }
 
 export function WorkbenchPage({ api, actorType }: WorkbenchPageProps) {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
@@ -80,16 +79,13 @@ export function WorkbenchPage({ api, actorType }: WorkbenchPageProps) {
     },
   })
 
-  const verifyMutation = useMutation({ mutationFn: () => api.verifyAuditChain() })
-  const autoOqMutation = useMutation({ mutationFn: () => api.runAutoOq() })
-
   const event = detailQuery.data
   const containments = containmentQuery.data ?? []
   const blockers = event === undefined ? [] : event.closure.blockers.map(blockerLabel)
 
   return (
     <div className="workbench-page">
-      <nav className="event-list" aria-label="质量事件">
+      <nav className="event-list" aria-label={t('nav.events')}>
         {events.map((item) => (
           <button
             type="button"
@@ -103,9 +99,10 @@ export function WorkbenchPage({ api, actorType }: WorkbenchPageProps) {
       </nav>
 
       <div className="workbench-detail">
-        {eventsQuery.isPending && <p>正在载入事件</p>}
-        {eventsQuery.isError && <p role="alert">事件列表载入失败</p>}
-        {events.length === 0 && !eventsQuery.isPending && <p>暂无质量事件</p>}
+        {eventsQuery.isPending && <p role="status">{t('workbench.loading')}</p>}
+        {eventsQuery.isError && <p role="alert">{t('workbench.loadFailed')}</p>}
+        {detailQuery.isError && <p role="alert">{t('workbench.detailFailed')}</p>}
+        {events.length === 0 && eventsQuery.isSuccess && <p>{t('workbench.empty')}</p>}
 
         {event !== undefined && (
           <>
@@ -122,8 +119,9 @@ export function WorkbenchPage({ api, actorType }: WorkbenchPageProps) {
             />
 
             <section className="containment-list">
-              <h3>围堵动作</h3>
-              {containments.length === 0 && <p>暂无围堵动作</p>}
+              <h3>{t('workbench.containment')}</h3>
+              {containmentQuery.isError && <p role="alert">{t('workbench.containmentLoadFailed')}</p>}
+              {containments.length === 0 && containmentQuery.isSuccess && <p>{t('workbench.noContainment')}</p>}
               {containments.map((action) => (
                 <ContainmentPanel key={action.id} action={action} />
               ))}
@@ -134,9 +132,7 @@ export function WorkbenchPage({ api, actorType }: WorkbenchPageProps) {
               />
               {containmentMutation.isError && (
                 <p role="alert">
-                  {containmentMutation.error instanceof Error
-                    ? containmentMutation.error.message
-                    : '发起围堵失败'}
+                  {translateError(containmentMutation.error, 'workbench.containmentFailed')}
                 </p>
               )}
             </section>
@@ -157,22 +153,20 @@ export function WorkbenchPage({ api, actorType }: WorkbenchPageProps) {
             />
             {transitionMutation.isError && (
               <p role="alert">
-                {transitionMutation.error instanceof Error
-                  ? transitionMutation.error.message
-                  : '状态流转失败'}
+                {translateError(transitionMutation.error, 'workbench.transitionFailed')}
               </p>
             )}
 
             <section className="audit-trail">
-              <h3>审计轨迹</h3>
-              {auditQuery.isError && <p role="alert">审计轨迹载入失败</p>}
-              {(auditQuery.data ?? []).length === 0 && !auditQuery.isError && <p>暂无审计记录</p>}
+              <h3>{t('workbench.audit')}</h3>
+              {auditQuery.isError && <p role="alert">{t('workbench.auditFailed')}</p>}
+              {(auditQuery.data ?? []).length === 0 && auditQuery.isSuccess && <p>{t('workbench.noAudit')}</p>}
               <ul>
                 {(auditQuery.data ?? []).map((entry) => (
                   <li key={entry.id}>
                     <span>{entry.action}</span>
-                    <span>{entry.actorKind}</span>
-                    <span>{entry.occurredAt ?? ''}</span>
+                    <span>{t(`actor.${entry.actorKind}`)}</span>
+                    <time dateTime={entry.occurredAt ?? undefined}>{formatDateTime(entry.occurredAt)}</time>
                     <code>{JSON.stringify(entry.payload)}</code>
                   </li>
                 ))}
@@ -181,21 +175,7 @@ export function WorkbenchPage({ api, actorType }: WorkbenchPageProps) {
           </>
         )}
 
-        <AuditVerifyPanel
-          pending={verifyMutation.isPending}
-          result={verifyMutation.data ?? null}
-          onVerify={() => verifyMutation.mutate()}
-        />
-
-        <AutoOqPanel
-          pending={autoOqMutation.isPending}
-          report={autoOqMutation.data ?? null}
-          onRun={() => autoOqMutation.mutate()}
-        />
-
         <CapaSection api={api} eventId={activeId} />
-
-        <RecallSection api={api} />
       </div>
     </div>
   )

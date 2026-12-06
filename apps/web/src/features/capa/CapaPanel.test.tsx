@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
+import { formatDateTime, i18n } from '@/shared/i18n'
 import userEvent from '@testing-library/user-event'
 import { CapaPanel } from '@/features/capa/CapaPanel'
 import type { Capa } from '@/shared/types'
@@ -23,6 +24,33 @@ async function fillEvidence(refId: string) {
 }
 
 describe('CAPA 有效性评审', () => {
+  it('localizes review validation, dates and statuses but preserves evidence and enum payloads', async () => {
+    const onSubmit = vi.fn()
+    render(<CapaPanel capa={capa} onSubmitEffectiveness={onSubmit}
+      result={{ status: 'REOPENED', reopen: true, escalate: true, reopenedCount: 1200 }} />)
+    await userEvent.click(screen.getByRole('button', { name: '提交有效性结论' }))
+    await fillEvidence('原始证据-1')
+    await act(async () => { await i18n.changeLanguage('en') })
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Effectiveness evidence is required')
+    expect(screen.getByText('Root cause: 转运车保温失效')).toBeInTheDocument()
+    expect(screen.getByText(`Observation window: ${formatDateTime(capa.observationWindowStart)} to ${formatDateTime(capa.observationWindowEnd)}`)).toBeInTheDocument()
+    expect(screen.getByText('Reopen count: 1,200')).toBeInTheDocument()
+    expect(screen.getByText('Escalation required')).toBeInTheDocument()
+    await userEvent.selectOptions(screen.getByLabelText('Effectiveness conclusion'), 'INEFFECTIVE')
+    expect(screen.getByText('An ineffective conclusion will reopen the CAPA')).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Reviewer'), 'actor-director')
+    await userEvent.type(screen.getByLabelText('Review time'), '2026-12-02T00:00:00Z')
+    await userEvent.type(screen.getByLabelText('Metric result'), '1 次偏离')
+    await userEvent.click(screen.getByRole('button', { name: 'Submit effectiveness conclusion' }))
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+      outcome: 'INEFFECTIVE',
+      evidence: [{ refType: 'SOURCE_RECORD_VERSION', refId: '原始证据-1', version: '1' }],
+      reviewedAt: '2026-12-02T00:00:00Z',
+      metricResult: '1 次偏离',
+    }))
+  })
+
   it('必须附证据、指定审核人并给出指标结果', async () => {
     const onSubmit = vi.fn()
     render(<CapaPanel capa={capa} onSubmitEffectiveness={onSubmit} result={null} />)

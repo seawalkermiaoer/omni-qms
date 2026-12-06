@@ -30,7 +30,14 @@ axum = { version = "0.8", default-features = false, features = [
     "tokio",
     "tracing",
 ] }
-tokio = { version = "1.42", features = ["macros", "rt-multi-thread", "net", "signal", "time"] }
+tokio = { version = "1.42", features = [
+    "macros",
+    "rt-multi-thread",
+    "net",
+    "io-util",
+    "signal",
+    "time",
+] }
 sqlx = { version = "0.8", default-features = false, features = [
     "runtime-tokio",
     "postgres",

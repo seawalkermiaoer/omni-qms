@@ -118,6 +118,107 @@ async fn same_key_with_a_different_payload_is_rejected_with_409() {
 }
 
 #[tokio::test]
+async fn a_key_reused_for_another_source_event_is_rejected_and_alarmed() {
+    let app = create_app().await;
+    let token = qa_token(&app).await;
+    let key = idem_key();
+
+    let (status, first) = send(
+        &app,
+        Req::post("/api/v1/source-records")
+            .token(SOURCE_TOKEN)
+            .idem(&key)
+            .body(source_body("LIMS-SCOPE-0001")),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::CREATED, "{first}");
+
+    let (status, body) = send(
+        &app,
+        Req::post("/api/v1/source-records")
+            .token(SOURCE_TOKEN)
+            .idem(&key)
+            .body(source_body("LIMS-SCOPE-0002")),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::CONFLICT, "{body}");
+    assert_eq!(error_code(&body), "IDEMPOTENCY_KEY_CONFLICT");
+    assert_eq!(
+        body["details"]["existing_source_event_scope"],
+        "LIMS:LIMS-SCOPE-0001"
+    );
+    assert_eq!(
+        body["details"]["source_event_scope"],
+        "LIMS:LIMS-SCOPE-0002"
+    );
+
+    let (status, audit) = send(&app, Req::get("/api/v1/audit?limit=500").token(&token)).await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{audit}");
+    let alarm = audit["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|entry| entry["action"] == "SECURITY_IDEMPOTENCY_PAYLOAD_MISMATCH")
+        .unwrap_or_else(|| {
+            panic!("a reused key with a different payload must raise an alarm: {audit}")
+        });
+    assert_eq!(alarm["category"], "SECURITY");
+    assert_eq!(alarm["payload"]["idempotency_key"], key);
+    assert_eq!(alarm["payload"]["path"], "/api/v1/source-records");
+    assert_eq!(
+        alarm["payload"]["existing_source_event_scope"],
+        "LIMS:LIMS-SCOPE-0001"
+    );
+    assert_eq!(
+        alarm["payload"]["source_event_scope"],
+        "LIMS:LIMS-SCOPE-0002"
+    );
+
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_replayed_request_raises_no_alarm() {
+    let app = create_app().await;
+    let token = qa_token(&app).await;
+    let key = idem_key();
+    let body = source_body("LIMS-SCOPE-0003");
+
+    let (status, first) = send(
+        &app,
+        Req::post("/api/v1/source-records")
+            .token(SOURCE_TOKEN)
+            .idem(&key)
+            .body(body.clone()),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::CREATED, "{first}");
+
+    let (status, replay) = send(
+        &app,
+        Req::post("/api/v1/source-records")
+            .token(SOURCE_TOKEN)
+            .idem(&key)
+            .body(body),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::CREATED, "{replay}");
+
+    let (status, audit) = send(&app, Req::get("/api/v1/audit?limit=500").token(&token)).await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{audit}");
+    assert!(
+        !audit["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .any(|entry| entry["action"] == "SECURITY_IDEMPOTENCY_PAYLOAD_MISMATCH"),
+        "a faithful replay is not an alarm: {audit}"
+    );
+
+    app.cleanup().await;
+}
+
+#[tokio::test]
 async fn idempotency_keys_are_scoped_per_tenant() {
     let app = create_app().await;
     let key = idem_key();

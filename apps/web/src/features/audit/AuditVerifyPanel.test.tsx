@@ -1,9 +1,25 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
+import { i18n } from '@/shared/i18n'
 import userEvent from '@testing-library/user-event'
 import { AuditVerifyPanel } from '@/features/audit/AuditVerifyPanel'
 
 describe('审计哈希链验真面板', () => {
+  it('switches result labels and counts but leaves hashes, sequence IDs and limitations original', async () => {
+    render(<AuditVerifyPanel pending result={{
+      valid: false, checkedRows: 1234, brokenSeqId: 1234,
+      tipHash: '原始hash-1234', limitation: '仅能发现未同步的篡改，需外部锚点',
+    }} onVerify={vi.fn()} />)
+    expect(screen.getByRole('alert')).toHaveTextContent('检测到篡改')
+    await act(async () => { await i18n.changeLanguage('en') })
+    expect(screen.getByRole('button', { name: 'Verify SM3 hash chain' })).toBeDisabled()
+    expect(screen.getByRole('alert')).toHaveTextContent('Tampering detected; break at seq_id=1234')
+    expect(screen.getByText('1,234 rows checked')).toBeInTheDocument()
+    expect(screen.getByText('原始hash-1234')).toBeInTheDocument()
+    expect(screen.getByText('仅能发现未同步的篡改，需外部锚点')).toBeInTheDocument()
+    expect(screen.getByText('Audit limitations are shown in their original language.')).toBeInTheDocument()
+  })
+
   it('点击后触发验真并展示完整链结果与局限说明', async () => {
     const onVerify = vi.fn()
     render(

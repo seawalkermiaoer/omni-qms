@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { eventStatuses, statusLabel } from '@/features/events/status'
+import { useTranslation } from '@/shared/i18n'
 import type { EventStatus } from '@/shared/types'
 
 export interface TransitionInput {
@@ -13,6 +14,7 @@ export interface TransitionPanelProps {
 }
 
 export function TransitionPanel({ currentStatus, onTransition }: TransitionPanelProps) {
+  const { t } = useTranslation()
   const targets = eventStatuses.filter((status) => status !== currentStatus)
   const [toState, setToState] = useState<EventStatus>(targets[0] ?? 'OPEN')
   const [reason, setReason] = useState('')
@@ -20,7 +22,7 @@ export function TransitionPanel({ currentStatus, onTransition }: TransitionPanel
 
   const handleSubmit = () => {
     if (reason.trim() === '') {
-      setError('必须填写流转原因')
+      setError('events.transition.reasonRequired')
       return
     }
     setError(null)
@@ -29,12 +31,12 @@ export function TransitionPanel({ currentStatus, onTransition }: TransitionPanel
 
   return (
     <section className="transition-panel">
-      <h3>状态流转</h3>
-      <p>当前状态：{statusLabel(currentStatus)}</p>
+      <h3>{t('events.transition.title')}</h3>
+      <p>{t('events.transition.current', { status: statusLabel(currentStatus) })}</p>
 
-      {error !== null && <p role="alert">{error}</p>}
+      {error !== null && <p role="alert">{t(error)}</p>}
 
-      <label htmlFor="transition-target">目标状态</label>
+      <label htmlFor="transition-target">{t('events.transition.target')}</label>
       <select
         id="transition-target"
         value={toState}
@@ -47,7 +49,7 @@ export function TransitionPanel({ currentStatus, onTransition }: TransitionPanel
         ))}
       </select>
 
-      <label htmlFor="transition-reason">流转原因</label>
+      <label htmlFor="transition-reason">{t('events.transition.reason')}</label>
       <input
         id="transition-reason"
         type="text"
@@ -56,7 +58,7 @@ export function TransitionPanel({ currentStatus, onTransition }: TransitionPanel
       />
 
       <button type="button" onClick={handleSubmit}>
-        提交状态流转
+        {t('events.transition.submit')}
       </button>
     </section>
   )

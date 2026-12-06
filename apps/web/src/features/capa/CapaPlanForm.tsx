@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useTranslation } from '@/shared/i18n'
 import {
   EvidenceRefRows,
   emptyEvidenceDraft,
@@ -13,6 +14,7 @@ export interface CapaPlanFormProps {
 }
 
 export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
+  const { t } = useTranslation()
   const [title, setTitle] = useState('')
   const [rootCause, setRootCause] = useState('')
   const [criteria, setCriteria] = useState('')
@@ -27,26 +29,26 @@ export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
 
   const handleSubmit = () => {
     const nextErrors: string[] = []
-    if (title.trim() === '') nextErrors.push('必须填写 CAPA 标题')
-    if (rootCause.trim() === '') nextErrors.push('必须填写根因')
-    if (criteria.trim() === '') nextErrors.push('缺少有效性判定标准')
-    if (metric.trim() === '') nextErrors.push('缺少度量指标')
+    if (title.trim() === '') nextErrors.push('capa.validation.title')
+    if (rootCause.trim() === '') nextErrors.push('capa.validation.rootCause')
+    if (criteria.trim() === '') nextErrors.push('capa.validation.criteria')
+    if (metric.trim() === '') nextErrors.push('capa.validation.metric')
 
     const rootCauseEvidence = toEvidenceRefs(evidence)
-    if (rootCauseEvidence === null) nextErrors.push('必须附根因证据')
+    if (rootCauseEvidence === null) nextErrors.push('capa.validation.rootCauseEvidence')
 
     if (windowStart.trim() === '' || windowEnd.trim() === '') {
-      nextErrors.push('必须填写观察窗口')
+      nextErrors.push('capa.validation.window')
     } else if (Date.parse(windowEnd) <= Date.parse(windowStart)) {
-      nextErrors.push('观察窗口必须有序')
+      nextErrors.push('capa.validation.windowOrder')
     }
 
-    if (ownerActorId.trim() === '') nextErrors.push('必须指定责任人')
-    if (reviewerActorId.trim() === '') nextErrors.push('必须指定审核人')
+    if (ownerActorId.trim() === '') nextErrors.push('capa.validation.owner')
+    if (reviewerActorId.trim() === '') nextErrors.push('capa.validation.reviewer')
     else if (reviewerActorId.trim() === ownerActorId.trim()) {
-      nextErrors.push('审核人必须独立于责任人')
+      nextErrors.push('capa.validation.independentReviewer')
     }
-    if (dueDate.trim() === '') nextErrors.push('必须填写到期日')
+    if (dueDate.trim() === '') nextErrors.push('capa.validation.dueDate')
 
     setErrors(nextErrors)
     if (nextErrors.length > 0 || rootCauseEvidence === null) return
@@ -68,19 +70,19 @@ export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
 
   return (
     <section className="capa-plan-form">
-      <h3>新建 CAPA 计划</h3>
+      <h3>{t('capa.newPlan')}</h3>
 
       {errors.length > 0 && (
         <div role="alert">
           <ul>
-            {errors.map((message) => (
-              <li key={message}>{message}</li>
+            {errors.map((key) => (
+              <li key={key}>{t(key)}</li>
             ))}
           </ul>
         </div>
       )}
 
-      <label htmlFor="capa-title">CAPA 标题</label>
+      <label htmlFor="capa-title">{t('capa.title')}</label>
       <input
         id="capa-title"
         type="text"
@@ -88,7 +90,7 @@ export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
         onChange={(event) => setTitle(event.target.value)}
       />
 
-      <label htmlFor="capa-root-cause">根因</label>
+      <label htmlFor="capa-root-cause">{t('capa.rootCause')}</label>
       <input
         id="capa-root-cause"
         type="text"
@@ -96,7 +98,7 @@ export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
         onChange={(event) => setRootCause(event.target.value)}
       />
 
-      <label htmlFor="capa-criteria">判定标准</label>
+      <label htmlFor="capa-criteria">{t('capa.criteria')}</label>
       <input
         id="capa-criteria"
         type="text"
@@ -104,7 +106,7 @@ export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
         onChange={(event) => setCriteria(event.target.value)}
       />
 
-      <label htmlFor="capa-metric">度量指标</label>
+      <label htmlFor="capa-metric">{t('capa.metric')}</label>
       <input
         id="capa-metric"
         type="text"
@@ -112,7 +114,7 @@ export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
         onChange={(event) => setMetric(event.target.value)}
       />
 
-      <label htmlFor="capa-window-start">观察窗口开始</label>
+      <label htmlFor="capa-window-start">{t('capa.windowStart')}</label>
       <input
         id="capa-window-start"
         type="text"
@@ -120,7 +122,7 @@ export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
         onChange={(event) => setWindowStart(event.target.value)}
       />
 
-      <label htmlFor="capa-window-end">观察窗口结束</label>
+      <label htmlFor="capa-window-end">{t('capa.windowEnd')}</label>
       <input
         id="capa-window-end"
         type="text"
@@ -128,7 +130,7 @@ export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
         onChange={(event) => setWindowEnd(event.target.value)}
       />
 
-      <label htmlFor="capa-owner">责任人</label>
+      <label htmlFor="capa-owner">{t('capa.owner')}</label>
       <input
         id="capa-owner"
         type="text"
@@ -136,7 +138,7 @@ export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
         onChange={(event) => setOwnerActorId(event.target.value)}
       />
 
-      <label htmlFor="capa-reviewer">审核人</label>
+      <label htmlFor="capa-reviewer">{t('capa.reviewer')}</label>
       <input
         id="capa-reviewer"
         type="text"
@@ -144,7 +146,7 @@ export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
         onChange={(event) => setReviewerActorId(event.target.value)}
       />
 
-      <label htmlFor="capa-due-date">到期日</label>
+      <label htmlFor="capa-due-date">{t('capa.dueDate')}</label>
       <input
         id="capa-due-date"
         type="text"
@@ -152,11 +154,11 @@ export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
         onChange={(event) => setDueDate(event.target.value)}
       />
 
-      <h4>根因证据</h4>
-      <EvidenceRefRows labelPrefix="根因证据" rows={evidence} onChange={setEvidence} />
+      <h4>{t('capa.rootCauseEvidence')}</h4>
+      <EvidenceRefRows labelPrefix={t('capa.rootCauseEvidence')} rows={evidence} onChange={setEvidence} />
 
       <button type="button" onClick={handleSubmit}>
-        提交 CAPA 计划
+        {t('capa.submitPlan')}
       </button>
     </section>
   )

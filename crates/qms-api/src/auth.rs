@@ -25,6 +25,8 @@ pub struct AuthContext {
     pub tenant_id: Uuid,
     pub session_id: Option<Uuid>,
     pub via: &'static str,
+    /// The sites this actor covers. Empty means the whole tenant.
+    pub site_scope: Vec<String>,
 }
 
 impl AuthContext {
@@ -99,10 +101,11 @@ async fn load_fixed_actor(
     actor_id: Uuid,
     tenant_id: Uuid,
     expected_kind: IdentityKind,
-) -> ApiResult<Actor> {
+) -> ApiResult<(Actor, Vec<String>)> {
     let mut tx = begin_tenant(pool, tenant_id).await?;
     let row = sqlx::query(
-        "SELECT id, tenant_id, kind, display_name, max_gate, roles, allowed_source_systems, active
+        "SELECT id, tenant_id, kind, display_name, max_gate, roles, allowed_source_systems,
+                site_scope, active
            FROM actors WHERE id = $1 AND tenant_id = $2",
     )
     .bind(actor_id)
@@ -135,8 +138,9 @@ async fn load_fixed_actor(
         row.get("roles"),
         row.get("allowed_source_systems"),
     )?;
+    let site_scope: Vec<String> = row.get("site_scope");
     tx.commit().await?;
-    Ok(actor)
+    Ok((actor, site_scope))
 }
 
 /// Resolves a bearer token into a server-side identity.
@@ -155,13 +159,14 @@ pub async fn resolve_token(state: &AppState, token: &str) -> ApiResult<AuthConte
                     "seeded demo tokens are rejected in production mode",
                 ));
             }
-            let actor =
+            let (actor, site_scope) =
                 load_fixed_actor(state.pool(), actor_id, tenant_id, IdentityKind::Agent).await?;
             return Ok(AuthContext {
                 actor,
                 tenant_id,
                 session_id: None,
                 via: "AGENT_TOKEN",
+                site_scope,
             });
         }
     }
@@ -178,13 +183,14 @@ pub async fn resolve_token(state: &AppState, token: &str) -> ApiResult<AuthConte
                     "seeded demo tokens are rejected in production mode",
                 ));
             }
-            let actor =
+            let (actor, site_scope) =
                 load_fixed_actor(state.pool(), actor_id, tenant_id, IdentityKind::System).await?;
             return Ok(AuthContext {
                 actor,
                 tenant_id,
                 session_id: None,
                 via: "SOURCE_TOKEN",
+                site_scope,
             });
         }
     }
@@ -201,13 +207,14 @@ pub async fn resolve_token(state: &AppState, token: &str) -> ApiResult<AuthConte
                     "seeded demo tokens are rejected in production mode",
                 ));
             }
-            let actor =
+            let (actor, site_scope) =
                 load_fixed_actor(state.pool(), actor_id, tenant_id, IdentityKind::System).await?;
             return Ok(AuthContext {
                 actor,
                 tenant_id,
                 session_id: None,
                 via: "SOURCE_B_TOKEN",
+                site_scope,
             });
         }
     }
@@ -260,6 +267,7 @@ pub async fn resolve_token(state: &AppState, token: &str) -> ApiResult<AuthConte
         tenant_id,
         session_id: Some(row.get("session_id")),
         via: "SESSION",
+        site_scope: row.get("site_scope"),
     })
 }
 

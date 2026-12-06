@@ -11,7 +11,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use crate::auth::{resolve_token, AuthContext};
-use crate::db::{append_audit, begin_tenant, AuditParams};
+use crate::db::{append_audit, begin_tenant, AuditParams, ALLOWED_SITES};
 use crate::error::ApiError;
 use crate::routes::delegations::{load_delegation, DELEGATION_HEADER};
 use crate::state::AppState;
@@ -218,7 +218,8 @@ pub async fn auth_middleware(
         }
     }
 
-    next.run(request).await
+    let sites = context.site_scope.clone();
+    ALLOWED_SITES.scope(sites, next.run(request)).await
 }
 
 /// Appends a security audit record on its own committed transaction.
@@ -252,6 +253,29 @@ fn body_is_dry_run(bytes: &Bytes) -> bool {
         .ok()
         .and_then(|value| value.get("dry_run").and_then(Value::as_bool))
         .unwrap_or(false)
+}
+
+/// The source event a write is scoped to, when the request names one.
+///
+/// An idempotency key is issued for one source event, so the scope is recorded
+/// with the key and reported when a reuse with a different payload is refused.
+fn source_event_scope(bytes: &Bytes) -> Option<String> {
+    let value: Value = serde_json::from_slice(bytes).ok()?;
+    let system = value
+        .get("source_system")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|system| !system.is_empty())?;
+    let event = ["source_record_id", "source_event_id", "command_id"]
+        .iter()
+        .find_map(|name| {
+            value
+                .get(*name)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+        })?;
+    Some(format!("{system}:{event}"))
 }
 
 /// Idempotency for every write endpoint.
@@ -301,6 +325,7 @@ pub async fn idempotency_middleware(
 
     let incoming = fingerprint(method.as_str(), &path, &bytes);
     let dry_run = body_is_dry_run(&bytes);
+    let scope = source_event_scope(&bytes);
 
     if !dry_run {
         let lookup = {
@@ -309,7 +334,7 @@ pub async fn idempotency_middleware(
                 Err(error) => return error.into_response(),
             };
             let row = sqlx::query(
-                "SELECT fingerprint, response_status, response_body
+                "SELECT fingerprint, response_status, response_body, source_event_scope
                    FROM idempotency_keys WHERE tenant_id = $1 AND key = $2",
             )
             .bind(context.tenant_id)
@@ -326,6 +351,24 @@ pub async fn idempotency_middleware(
         if let Some(row) = lookup {
             let existing: String = row.get("fingerprint");
             if existing != incoming {
+                let existing_scope: Option<String> = row.get("source_event_scope");
+                let request_id = parts.extensions.get::<RequestId>().map(|value| value.0);
+                audit_security(
+                    &state,
+                    &context,
+                    "SECURITY_IDEMPOTENCY_PAYLOAD_MISMATCH",
+                    request_id,
+                    json!({
+                        "idempotency_key": key,
+                        "method": method.as_str(),
+                        "path": path,
+                        "existing_source_event_scope": existing_scope,
+                        "source_event_scope": scope,
+                        "existing_fingerprint": existing,
+                        "incoming_fingerprint": incoming,
+                    }),
+                )
+                .await;
                 return ApiError::conflict(
                     "IDEMPOTENCY_KEY_CONFLICT",
                     "this Idempotency-Key was already used with a different request payload",
@@ -333,6 +376,8 @@ pub async fn idempotency_middleware(
                 .with_details(json!({
                     "existing_fingerprint": existing,
                     "incoming_fingerprint": incoming,
+                    "existing_source_event_scope": existing_scope,
+                    "source_event_scope": scope,
                 }))
                 .into_response();
             }
@@ -389,8 +434,9 @@ pub async fn idempotency_middleware(
         };
         let result = sqlx::query(
             "INSERT INTO idempotency_keys
-                (tenant_id, key, method, path, fingerprint, response_status, response_body)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)
+                (tenant_id, key, method, path, fingerprint, source_event_scope,
+                 response_status, response_body)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
              ON CONFLICT (tenant_id, key) DO NOTHING",
         )
         .bind(context.tenant_id)
@@ -398,6 +444,7 @@ pub async fn idempotency_middleware(
         .bind(method.as_str())
         .bind(&path)
         .bind(&incoming)
+        .bind(&scope)
         .bind(status)
         .bind(&parsed)
         .execute(&mut *tx)

@@ -1,9 +1,13 @@
-//! `qms-admin` — prepares a database for the browser E2E suite.
+//! `qms-admin` — prepares a database for the browser E2E suite and produces the
+//! backup and restore evidence the acceptance gates ask for.
 //!
 //! Commands:
 //!   qms-admin migrate [--database-url URL] [--create-database NAME]
 //!   qms-admin seed    [--database-url URL]
 //!   qms-admin prepare [--database-url URL] [--create-database NAME]
+//!   qms-admin backup  --database-url URL --output DIR [--object-store-root DIR]
+//!   qms-admin restore --database-url URL --backup DIR [--create-database NAME]
+//!                     [--object-store-root DIR]
 //!
 //! `--database-url` defaults to `$QMS_ADMIN_DATABASE_URL`, then to
 //! `$QMS_DATABASE_URL`. The connection must be able to create the `qms_app`
@@ -11,11 +15,21 @@
 //!
 //! `prepare` = `migrate` + `seed`. It is idempotent for `migrate`; `seed`
 //! refuses to run twice against the same database.
+//!
+//! `backup` writes a self-describing bundle: the database dump, a copy of the
+//! content-addressed object store and a manifest that records the SM3 digest of
+//! every file plus the row count of every table. `restore` verifies the whole
+//! bundle against that manifest before it touches anything, refuses a target
+//! database that already contains tables and re-checks the row counts after
+//! loading, so a restored environment can be shown to hold the same records.
 
-use std::process::ExitCode;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
 
 use qms_api::db::run_migrations;
 use qms_api::seed::{seed, SeedOptions};
+use qms_kernel::canonical::sm3_hex;
+use serde_json::{json, Value};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{Executor, PgPool};
 use uuid::Uuid;
@@ -45,23 +59,38 @@ const AGENT_TOKEN: &str = "test-agent-token-000000000001";
 const SOURCE_TOKEN: &str = "test-source-token-000000000001";
 
 fn usage() -> &'static str {
-    "usage: qms-admin <migrate|seed|prepare> [--database-url URL] [--create-database NAME]\n\
+    "usage: qms-admin <migrate|seed|prepare|backup|restore> [options]\n\
+     \n\
+     options:\n\
+       --database-url URL       superuser connection (default $QMS_ADMIN_DATABASE_URL)\n\
+       --create-database NAME   create the database before migrating or restoring\n\
+       --output DIR             backup bundle directory (backup)\n\
+       --backup DIR             backup bundle directory (restore)\n\
+       --object-store-root DIR  content-addressed object store (default $QMS_OBJECT_STORE_ROOT)\n\
      \n\
      environment:\n\
        QMS_ADMIN_DATABASE_URL  superuser connection used to create the role and migrate\n\
-       QMS_DATABASE_URL        fallback when QMS_ADMIN_DATABASE_URL is not set\n"
+       QMS_DATABASE_URL        fallback when QMS_ADMIN_DATABASE_URL is not set\n\
+       QMS_OBJECT_STORE_ROOT   object store root when --object-store-root is not passed\n\
+       QMS_PG_BIN              directory that holds pg_dump and psql\n"
 }
 
 struct Args {
     command: String,
     database_url: Option<String>,
     create_database: Option<String>,
+    output: Option<String>,
+    backup: Option<String>,
+    object_store_root: Option<String>,
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut command: Option<String> = None;
     let mut database_url: Option<String> = None;
     let mut create_database: Option<String> = None;
+    let mut output: Option<String> = None;
+    let mut backup: Option<String> = None;
+    let mut object_store_root: Option<String> = None;
 
     let mut iterator = std::env::args().skip(1);
     while let Some(argument) = iterator.next() {
@@ -81,6 +110,27 @@ fn parse_args() -> Result<Args, String> {
                         .ok_or_else(|| "--create-database needs a value".to_string())?,
                 );
             }
+            "--output" => {
+                output = Some(
+                    iterator
+                        .next()
+                        .ok_or_else(|| "--output needs a value".to_string())?,
+                );
+            }
+            "--backup" => {
+                backup = Some(
+                    iterator
+                        .next()
+                        .ok_or_else(|| "--backup needs a value".to_string())?,
+                );
+            }
+            "--object-store-root" => {
+                object_store_root = Some(
+                    iterator
+                        .next()
+                        .ok_or_else(|| "--object-store-root needs a value".to_string())?,
+                );
+            }
             other if other.starts_with('-') => {
                 return Err(format!("unknown flag {other}"));
             }
@@ -98,6 +148,9 @@ fn parse_args() -> Result<Args, String> {
         command,
         database_url,
         create_database,
+        output,
+        backup,
+        object_store_root,
     })
 }
 
@@ -238,6 +291,445 @@ async fn seed_database(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+// ------------------------------------------------------------ backup/restore
+
+const BACKUP_FORMAT: &str = "omni-qms-backup/1";
+const DUMP_FILE: &str = "database.sql";
+const OBJECTS_DIR: &str = "objects";
+const MANIFEST_FILE: &str = "manifest.json";
+
+fn resolve_object_store_root(args: &Args) -> Result<PathBuf, String> {
+    args.object_store_root
+        .clone()
+        .or_else(|| std::env::var("QMS_OBJECT_STORE_ROOT").ok())
+        .filter(|value| !value.trim().is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| {
+            "no object store root: pass --object-store-root or set QMS_OBJECT_STORE_ROOT"
+                .to_string()
+        })
+}
+
+fn pg_tool(name: &str) -> Result<Command, String> {
+    let directory = std::env::var("QMS_PG_BIN")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    match directory {
+        Some(directory) => {
+            let base = PathBuf::from(directory);
+            let executable = base.join(format!("{name}.exe"));
+            let plain = base.join(name);
+            if executable.exists() {
+                Ok(Command::new(executable))
+            } else if plain.exists() {
+                Ok(Command::new(plain))
+            } else {
+                Err(format!("{name} was not found in {}", base.display()))
+            }
+        }
+        None => Ok(Command::new(name)),
+    }
+}
+
+fn run_tool(mut command: Command, what: &str) -> Result<(), String> {
+    let output = command
+        .output()
+        .map_err(|error| format!("could not run {what}: {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "{what} failed with {:?}:\n{}\n{}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    ))
+}
+
+fn database_name(url: &str) -> String {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|parsed| {
+            parsed
+                .path_segments()
+                .and_then(|mut s| s.next_back().map(str::to_string))
+        })
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// Every base table in the public schema with its row count, so a restore can
+/// be shown to hold the same records the backup took.
+async fn row_counts(url: &str) -> Result<Vec<(String, i64)>, String> {
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect(url)
+        .await
+        .map_err(|error| format!("connect: {error}"))?;
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT table_name FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
+          ORDER BY table_name",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|error| format!("list tables: {error}"))?;
+
+    let mut counts = Vec::with_capacity(tables.len());
+    for table in tables {
+        if !table
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        {
+            return Err(format!("refusing to count unexpected table name {table}"));
+        }
+        let count: i64 = sqlx::query_scalar(&format!("SELECT count(*)::bigint FROM \"{table}\""))
+            .fetch_one(&pool)
+            .await
+            .map_err(|error| format!("count {table}: {error}"))?;
+        counts.push((table, count));
+    }
+    pool.close().await;
+    Ok(counts)
+}
+
+/// The stored evidence objects as `(tenant_id, content_hash, bytes)`.
+fn collect_objects(root: &Path) -> Result<Vec<(String, String, i64)>, String> {
+    let mut objects = Vec::new();
+    if !root.exists() {
+        return Ok(objects);
+    }
+    let tenants = std::fs::read_dir(root)
+        .map_err(|error| format!("read object store {}: {error}", root.display()))?;
+    for tenant in tenants {
+        let tenant = tenant.map_err(|error| format!("read object store entry: {error}"))?;
+        if !tenant
+            .file_type()
+            .map_err(|error| format!("read object store entry type: {error}"))?
+            .is_dir()
+        {
+            continue;
+        }
+        let tenant_id = tenant.file_name().to_string_lossy().to_string();
+        let entries = std::fs::read_dir(tenant.path())
+            .map_err(|error| format!("read tenant objects: {error}"))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| format!("read tenant object: {error}"))?;
+            if !entry
+                .file_type()
+                .map_err(|error| format!("read object type: {error}"))?
+                .is_file()
+            {
+                continue;
+            }
+            let content_hash = entry.file_name().to_string_lossy().to_string();
+            let bytes = std::fs::metadata(entry.path())
+                .map_err(|error| format!("stat {}: {error}", entry.path().display()))?
+                .len() as i64;
+            objects.push((tenant_id.clone(), content_hash, bytes));
+        }
+    }
+    objects.sort();
+    Ok(objects)
+}
+
+fn copy_file(source: &Path, target: &Path) -> Result<(), String> {
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("create {}: {error}", parent.display()))?;
+    }
+    std::fs::copy(source, target)
+        .map_err(|error| format!("copy {} to {}: {error}", source.display(), target.display()))?;
+    Ok(())
+}
+
+fn file_digest(path: &Path) -> Result<(i64, String), String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    Ok((bytes.len() as i64, sm3_hex(&bytes)))
+}
+
+async fn backup(url: &str, output: &Path, object_store_root: &Path) -> Result<(), String> {
+    if output.exists() {
+        return Err(format!(
+            "{} already exists; refusing to overwrite an existing backup",
+            output.display()
+        ));
+    }
+    std::fs::create_dir_all(output)
+        .map_err(|error| format!("create {}: {error}", output.display()))?;
+
+    let counts = row_counts(url).await?;
+
+    let dump_path = output.join(DUMP_FILE);
+    let mut dump = pg_tool("pg_dump")?;
+    dump.args([
+        "--format=plain",
+        "--no-owner",
+        "--no-tablespaces",
+        "--file",
+        dump_path.to_str().ok_or("dump path is not valid UTF-8")?,
+        url,
+    ]);
+    run_tool(dump, "pg_dump")?;
+
+    let objects_root = output.join(OBJECTS_DIR);
+    let mut objects = Vec::new();
+    for (tenant_id, content_hash, bytes) in collect_objects(object_store_root)? {
+        let source = object_store_root.join(&tenant_id).join(&content_hash);
+        let target = objects_root.join(&tenant_id).join(&content_hash);
+        copy_file(&source, &target)?;
+        objects.push(json!({
+            "tenant_id": tenant_id,
+            "content_hash": content_hash,
+            "bytes": bytes,
+        }));
+    }
+
+    let (dump_bytes, dump_digest) = file_digest(&dump_path)?;
+    let manifest = json!({
+        "format": BACKUP_FORMAT,
+        "created_at": chrono::Utc::now().to_rfc3339(),
+        "database": database_name(url),
+        "dump": {
+            "file": DUMP_FILE,
+            "bytes": dump_bytes,
+            "sm3": dump_digest,
+        },
+        "objects": objects,
+        "row_counts": counts
+            .iter()
+            .map(|(table, count)| (table.clone(), json!(count)))
+            .collect::<serde_json::Map<String, Value>>(),
+    });
+    std::fs::write(
+        output.join(MANIFEST_FILE),
+        serde_json::to_vec_pretty(&manifest)
+            .map_err(|error| format!("render manifest: {error}"))?,
+    )
+    .map_err(|error| format!("write manifest: {error}"))?;
+
+    println!("backup written to {}", output.display());
+    println!("  database      {}", database_name(url));
+    println!("  dump          {dump_bytes} bytes, sm3 {dump_digest}");
+    println!("  objects       {}", objects.len());
+    println!("  tables        {}", counts.len());
+    Ok(())
+}
+
+fn read_manifest(bundle: &Path) -> Result<Value, String> {
+    let path = bundle.join(MANIFEST_FILE);
+    let bytes =
+        std::fs::read(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    let manifest: Value = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("{} is not valid JSON: {error}", path.display()))?;
+    if manifest["format"] != json!(BACKUP_FORMAT) {
+        return Err(format!(
+            "{} is not a {BACKUP_FORMAT} bundle",
+            path.display()
+        ));
+    }
+    Ok(manifest)
+}
+
+/// Verifies the whole bundle before anything is created: the dump must match
+/// the recorded digest and every stored object must be present, must match its
+/// content-addressed name and must be listed in the manifest.
+fn verify_bundle(bundle: &Path, manifest: &Value) -> Result<(), String> {
+    let dump_path = bundle.join(DUMP_FILE);
+    let (bytes, digest) = file_digest(&dump_path)?;
+    if manifest["dump"]["sm3"] != json!(digest) || manifest["dump"]["bytes"] != json!(bytes) {
+        return Err(format!(
+            "{} does not match the digest recorded in the manifest: expected {}, found {digest}",
+            dump_path.display(),
+            manifest["dump"]["sm3"]
+        ));
+    }
+
+    let listed = manifest["objects"]
+        .as_array()
+        .ok_or("the manifest does not list objects")?
+        .iter()
+        .map(|object| {
+            (
+                object["tenant_id"].as_str().unwrap_or_default().to_string(),
+                object["content_hash"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        })
+        .collect::<Vec<_>>();
+
+    let mut expected = listed.clone();
+    expected.sort();
+    let present = collect_objects(&bundle.join(OBJECTS_DIR))?
+        .into_iter()
+        .map(|(tenant_id, content_hash, _)| (tenant_id, content_hash))
+        .collect::<Vec<_>>();
+    for object in &expected {
+        if !present.contains(object) {
+            return Err(format!(
+                "stored evidence is missing from the bundle: {}/{}",
+                object.0, object.1
+            ));
+        }
+    }
+    for object in &present {
+        if !expected.contains(object) {
+            return Err(format!(
+                "the bundle holds evidence the manifest does not list: {}/{}",
+                object.0, object.1
+            ));
+        }
+    }
+
+    for (tenant_id, content_hash, _) in collect_objects(&bundle.join(OBJECTS_DIR))? {
+        let path = bundle
+            .join(OBJECTS_DIR)
+            .join(&tenant_id)
+            .join(&content_hash);
+        let (_, digest) = file_digest(&path)?;
+        if digest != content_hash {
+            return Err(format!(
+                "{} does not match its content-addressed digest {content_hash}: found {digest}",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+async fn create_empty_database(base: &str, name: &str) -> Result<(), String> {
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(base)
+        .await
+        .map_err(|error| format!("connect: {error}"))?;
+    ensure_app_role(&pool).await?;
+    let exists: Option<i32> = sqlx::query_scalar("SELECT 1 FROM pg_database WHERE datname = $1")
+        .bind(name)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|error| format!("lookup database: {error}"))?;
+    if exists.is_some() {
+        pool.close().await;
+        return Err(format!(
+            "refusing to restore: database {name} already exists"
+        ));
+    }
+    pool.execute(format!("CREATE DATABASE \"{name}\"").as_str())
+        .await
+        .map_err(|error| format!("create database {name}: {error}"))?;
+    pool.close().await;
+    Ok(())
+}
+
+async fn ensure_empty_target(url: &str) -> Result<(), String> {
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(url)
+        .await
+        .map_err(|error| format!("connect to the restore target: {error}"))?;
+    let tables: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
+    )
+    .fetch_one(&pool)
+    .await
+    .map_err(|error| format!("inspect the restore target: {error}"))?;
+    if tables > 0 {
+        pool.close().await;
+        return Err(format!(
+            "refusing to restore: {} already contains {tables} tables",
+            database_name(url)
+        ));
+    }
+    ensure_app_role(&pool).await?;
+    pool.close().await;
+    Ok(())
+}
+
+async fn restore(
+    base: &str,
+    bundle: &Path,
+    create_database: Option<&str>,
+    object_store_root: &Path,
+) -> Result<(), String> {
+    let manifest = read_manifest(bundle)?;
+    verify_bundle(bundle, &manifest)?;
+
+    let target = match create_database {
+        Some(name) => {
+            create_empty_database(base, name).await?;
+            with_database(base, name)?
+        }
+        None => base.to_string(),
+    };
+    ensure_empty_target(&target).await?;
+
+    let mut load = pg_tool("psql")?;
+    load.args([
+        "--dbname",
+        &target,
+        "--quiet",
+        "--variable",
+        "ON_ERROR_STOP=1",
+        "--file",
+        bundle
+            .join(DUMP_FILE)
+            .to_str()
+            .ok_or("dump path is not valid UTF-8")?,
+    ]);
+    run_tool(load, "psql")?;
+
+    let mut restored_objects = 0usize;
+    for (tenant_id, content_hash, _) in collect_objects(&bundle.join(OBJECTS_DIR))? {
+        let source = bundle
+            .join(OBJECTS_DIR)
+            .join(&tenant_id)
+            .join(&content_hash);
+        let target_path = object_store_root.join(&tenant_id).join(&content_hash);
+        if target_path.exists() {
+            let (_, digest) = file_digest(&target_path)?;
+            if digest != content_hash {
+                return Err(format!(
+                    "{} already holds different bytes; stored evidence may never be replaced",
+                    target_path.display()
+                ));
+            }
+        } else {
+            copy_file(&source, &target_path)?;
+        }
+        restored_objects += 1;
+    }
+
+    let expected: Vec<(String, i64)> = manifest["row_counts"]
+        .as_object()
+        .ok_or("the manifest does not record row counts")?
+        .iter()
+        .map(|(table, count)| (table.clone(), count.as_i64().unwrap_or_default()))
+        .collect();
+    let actual = row_counts(&target).await?;
+    for (table, expected_count) in &expected {
+        match actual.iter().find(|(name, _)| name == table) {
+            Some((_, actual_count)) if actual_count == expected_count => {}
+            Some((_, actual_count)) => {
+                return Err(format!(
+                    "restored table {table} holds {actual_count} rows, the backup recorded {expected_count}"
+                ));
+            }
+            None => {
+                return Err(format!("restored database is missing table {table}"));
+            }
+        }
+    }
+
+    println!("restored into {}", database_name(&target));
+    println!("  tables        {}", actual.len());
+    println!("  objects       {restored_objects}");
+    println!("  dump sm3      {}", manifest["dump"]["sm3"]);
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let args = match parse_args() {
@@ -273,6 +765,46 @@ async fn main() -> ExitCode {
             }
         }
         "seed" => seed_database(&base).await,
+        "backup" => {
+            let output = match &args.output {
+                Some(output) => PathBuf::from(output),
+                None => {
+                    eprintln!("qms-admin: backup needs --output DIR\n\n{}", usage());
+                    return ExitCode::from(2);
+                }
+            };
+            let object_store_root = match resolve_object_store_root(&args) {
+                Ok(root) => root,
+                Err(message) => {
+                    eprintln!("qms-admin: {message}");
+                    return ExitCode::from(2);
+                }
+            };
+            backup(&base, &output, &object_store_root).await
+        }
+        "restore" => {
+            let bundle = match &args.backup {
+                Some(bundle) => PathBuf::from(bundle),
+                None => {
+                    eprintln!("qms-admin: restore needs --backup DIR\n\n{}", usage());
+                    return ExitCode::from(2);
+                }
+            };
+            let object_store_root = match resolve_object_store_root(&args) {
+                Ok(root) => root,
+                Err(message) => {
+                    eprintln!("qms-admin: {message}");
+                    return ExitCode::from(2);
+                }
+            };
+            restore(
+                &base,
+                &bundle,
+                args.create_database.as_deref(),
+                &object_store_root,
+            )
+            .await
+        }
         "prepare" => {
             let target = match &args.create_database {
                 Some(name) => {

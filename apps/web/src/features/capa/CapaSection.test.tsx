@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
+import { i18n } from '@/shared/i18n'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { CapaSection } from '@/features/capa/CapaSection'
@@ -16,7 +17,7 @@ function fakeApi(overrides: Partial<QmsDataApi> = {}): QmsDataApi {
     signEvent: vi.fn(async () => undefined),
     transitionEvent: vi.fn(async () => undefined),
     listContainmentActions: vi.fn(async () => []),
-    createContainmentAction: vi.fn(async () => ({ id: 'ca-new', actionType: 'LOT_HOLD' as const, instruction: 'LOT_HOLD LOT-1', status: 'PENDING' as const, commandId: 'CMD-NEW', sourceSystem: 'WMS', actualState: null, evidence: [], verifiedAt: null })),
+    createContainmentAction: vi.fn(async () => ({ id: 'ca-new', actionType: 'LOT_HOLD' as const, instruction: 'LOT_HOLD LOT-1', status: 'PENDING' as const, commandId: 'CMD-NEW', sourceSystem: 'WMS', actualState: null, verificationKind: null, escalation: null, evidence: [], verifiedAt: null })),
     listAuditEntries: vi.fn(async () => []),
     verifyAuditChain: vi.fn(async () => ({
       valid: true,
@@ -25,7 +26,13 @@ function fakeApi(overrides: Partial<QmsDataApi> = {}): QmsDataApi {
       tipHash: null,
       limitation: '',
     })),
-    runAutoOq: vi.fn(async () => ({ cases: [], disclaimer: '' })),
+    runAutoOq: vi.fn(async () => ({
+      cases: [],
+      disclaimer: '',
+      goldenLoop: [],
+      goldenLoopNote: '',
+      substitutesForCustomerAcceptance: false,
+    })),
     createCapa: vi.fn(async (input: CapaPlanInput) => ({ id: 'capa-1', ...input })),
     submitCapaEffectiveness: vi.fn(async () => ({
       status: 'REOPENED' as const,
@@ -41,6 +48,11 @@ function fakeApi(overrides: Partial<QmsDataApi> = {}): QmsDataApi {
       categories: {},
       explanationsCount: 0,
     })),
+    listOutboxMessages: vi.fn(async () => []),
+    replayOutboxMessage: vi.fn(async () => {
+      throw new Error('unused')
+    }),
+    listSourceFreshness: vi.fn(async () => []),
     ...overrides,
   }
 }
@@ -71,6 +83,18 @@ async function fillPlan() {
 }
 
 describe('CAPA 区块', () => {
+  it('updates a displayed operation failure and section heading when language changes', async () => {
+    const api = fakeApi({ createCapa: vi.fn(async () => { throw null }) })
+    renderSection(api)
+    await fillPlan()
+    await userEvent.click(screen.getByRole('button', { name: '提交 CAPA 计划' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('CAPA 操作失败')
+    await act(async () => { await i18n.changeLanguage('en') })
+    expect(screen.getByRole('heading', { name: 'CAPA and effectiveness review' })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('CAPA operation failed')
+    expect(screen.getByLabelText('CAPA title')).toHaveValue('冷链偏离 CAPA')
+  })
+
   it('创建计划后进入有效性评审并展示后端结论', async () => {
     const api = fakeApi()
     renderSection(api)
@@ -112,6 +136,10 @@ describe('CAPA 区块', () => {
     await fillPlan()
     await userEvent.click(screen.getByRole('button', { name: '提交 CAPA 计划' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('CAPA_PLAN_INVALID')
+    expect(await screen.findByRole('alert')).toHaveTextContent('CAPA 计划未通过校验')
+    expect(screen.getByRole('alert')).toHaveTextContent('CAPA_PLAN_INVALID')
+    await act(async () => { await i18n.changeLanguage('en') })
+    expect(screen.getByRole('alert')).toHaveTextContent('The CAPA plan failed validation')
+    expect(screen.getByRole('alert')).toHaveTextContent('CAPA_PLAN_INVALID')
   })
 })

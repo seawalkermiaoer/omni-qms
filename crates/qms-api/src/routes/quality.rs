@@ -17,25 +17,31 @@ use uuid::Uuid;
 
 use crate::db::{append_audit, begin_tenant, cloudevent, insert_outbox, AuditParams, Tx};
 use crate::error::{ApiError, ApiResult};
+use crate::routes::interception;
 use crate::routes::{
-    business_code, dry_run, json_response, opt_datetime, opt_i64, opt_str, opt_uuid, parse_body,
-    parse_evidence_refs, parse_uuid, req_datetime, req_i64, req_str, AuthorizeExt, LimitQuery,
-    ReqCtx,
+    business_code, dry_run, json_response, opt_bool, opt_datetime, opt_i64, opt_str, opt_uuid,
+    parse_body, parse_evidence_refs, parse_uuid, req_datetime, req_i64, req_str, security_audit,
+    AuthorizeExt, LimitQuery, ReqCtx,
 };
 use crate::state::AppState;
 use qms_kernel::capa::{
     apply_effectiveness, validate_plan, CapaError, CapaPlan, CapaState, EffectivenessInput,
     EffectivenessOutcome,
 };
+use qms_kernel::command::{
+    assert_target_version, validate_command, AuthorizationBasis, CommandError, ControlCommand,
+};
 use qms_kernel::containment::{
-    apply_source_ack, initial_state, ActualState, ContainmentCommand, ContainmentError,
-    ContainmentState, ReportedStatus, SourceAck,
+    apply_manual_fallback, apply_source_ack, escalation_for, initial_state, ActualState,
+    ContainmentCommand, ContainmentError, ContainmentState, ManualFallback, ReportedStatus,
+    SourceAck,
 };
 use qms_kernel::gate::{assert_source_system_allowed, Action};
 use qms_kernel::recall::{
     check_balance, validate_lot_transition, Explanation, LotAllocation, QuantityCategory,
     RecallError,
 };
+use qms_kernel::recall_clocks::{assess, RecallLevel, StatutoryMilestones};
 
 // ------------------------------------------------------------------ rendering
 
@@ -51,6 +57,22 @@ fn containment_json(row: &sqlx::postgres::PgRow) -> Value {
         .and_then(|ack| ack.get("evidence"))
         .cloned()
         .unwrap_or_else(|| json!([]));
+    // A manual on-site fallback is not a source receipt and must never be
+    // presented as one.
+    let verification_kind = last_ack
+        .as_ref()
+        .and_then(|ack| ack.get("kind"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    // A command that passed its deadline without being verified must escalate
+    // rather than sit silently in the queue.
+    let state = ContainmentState::parse(row.get::<String, _>("status").as_str())
+        .unwrap_or(ContainmentState::Pending);
+    let escalation = escalation_for(
+        state,
+        row.get::<DateTime<Utc>, _>("deadline_at"),
+        Utc::now(),
+    );
 
     json!({
         "id": row.get::<Uuid, _>("id"),
@@ -60,6 +82,8 @@ fn containment_json(row: &sqlx::postgres::PgRow) -> Value {
         "hold_reason": row.get::<String, _>("hold_reason"),
         "target_source_system": row.get::<String, _>("target_source_system"),
         "target_ref": row.get::<String, _>("target_ref"),
+        "target_version": row.get::<Option<String>, _>("target_version"),
+        "authorization_basis": row.get::<Option<Value>, _>("authorization_basis"),
         "quantity": row.get::<Option<i64>, _>("quantity"),
         "unit": row.get::<Option<String>, _>("unit"),
         "deadline_at": row.get::<DateTime<Utc>, _>("deadline_at"),
@@ -72,6 +96,9 @@ fn containment_json(row: &sqlx::postgres::PgRow) -> Value {
         "verified_at": row.get::<Option<DateTime<Utc>>, _>("verified_at"),
         "failed_at": row.get::<Option<DateTime<Utc>>, _>("failed_at"),
         "actual_state": actual_state,
+        "verification_kind": verification_kind,
+        "shipment_block_promised": row.get::<bool, _>("shipment_block_promised"),
+        "escalation": escalation.as_str(),
         "evidence": evidence,
     })
 }
@@ -99,6 +126,58 @@ fn capa_json(row: &sqlx::postgres::PgRow) -> Value {
     })
 }
 
+fn statutory_milestones(row: &sqlx::postgres::PgRow) -> StatutoryMilestones {
+    let at = |name: &str| row.try_get::<Option<DateTime<Utc>>, _>(name).ok().flatten();
+    let flag = |name: &str| row.try_get::<Option<bool>, _>(name).ok().flatten();
+    StatutoryMilestones {
+        risk_known_at: at("risk_known_at"),
+        started_at: at("started_at"),
+        plan_reported_at: at("plan_reported_at"),
+        completed_at: at("completed_at"),
+        summary_reported_at: at("summary_reported_at"),
+        last_progress_report_at: at("last_progress_report_at"),
+        progress_report_exempt: flag("progress_report_exempt").unwrap_or(false),
+        extension_regulator_ref: row
+            .try_get::<Option<String>, _>("extension_regulator_ref")
+            .ok()
+            .flatten(),
+        extension_until: at("extension_until"),
+        sold_to_consumers: flag("sold_to_consumers"),
+        notification_sufficient: flag("notification_sufficient"),
+        notification_failed_at: at("notification_failed_at"),
+    }
+}
+
+/// The statutory clocks are computed, never stored: every response carries the
+/// assessment as of now. An unknown level is never treated as exempt.
+fn clock_assessment_json(row: &sqlx::postgres::PgRow) -> Value {
+    let level = row
+        .try_get::<String, _>("recall_level")
+        .ok()
+        .and_then(|value| RecallLevel::parse(&value));
+
+    let Some(level) = level else {
+        return json!({
+            "known_level": false,
+            "public_notice_required": true,
+            "findings": [],
+        });
+    };
+
+    let assessment = assess(level, &statutory_milestones(row), Utc::now());
+    json!({
+        "known_level": true,
+        "level": level.as_str(),
+        "public_notice_required": assessment.public_notice_required,
+        "findings": assessment.findings.iter().map(|finding| json!({
+            "code": finding.code,
+            "message": finding.message,
+            "deadline": finding.deadline,
+            "overdue": finding.overdue,
+        })).collect::<Vec<Value>>(),
+    })
+}
+
 fn recall_json(row: &sqlx::postgres::PgRow) -> Value {
     json!({
         "id": row.get::<Uuid, _>("id"),
@@ -110,6 +189,7 @@ fn recall_json(row: &sqlx::postgres::PgRow) -> Value {
         "started_at": row.get::<DateTime<Utc>, _>("started_at"),
         "created_by_actor_id": row.get::<Uuid, _>("created_by_actor_id"),
         "created_at": row.get::<DateTime<Utc>, _>("created_at"),
+        "clock_assessment": clock_assessment_json(row),
     })
 }
 
@@ -126,6 +206,17 @@ fn capa_error(error: &CapaError) -> ApiError {
     ApiError::unprocessable(error.code(), error.message())
 }
 
+fn command_error(error: &CommandError) -> ApiError {
+    match error {
+        CommandError::DuplicateCommandId { .. }
+        | CommandError::Expired { .. }
+        | CommandError::TargetVersionMismatch { .. } => {
+            ApiError::conflict(error.code(), error.message())
+        }
+        _ => ApiError::unprocessable(error.code(), error.message()),
+    }
+}
+
 fn recall_error(error: &RecallError) -> ApiError {
     ApiError::unprocessable(error.code(), error.message())
 }
@@ -136,6 +227,27 @@ async fn load_containment(
     action_id: Uuid,
 ) -> ApiResult<sqlx::postgres::PgRow> {
     sqlx::query("SELECT * FROM containment_actions WHERE tenant_id = $1 AND id = $2")
+        .bind(tenant_id)
+        .bind(action_id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or_else(|| {
+            ApiError::not_found(
+                "CONTAINMENT_ACTION_NOT_FOUND",
+                "the containment action does not exist",
+            )
+        })
+}
+
+async fn load_containment_for_update(
+    tx: &mut Tx,
+    tenant_id: Uuid,
+    action_id: Uuid,
+) -> ApiResult<sqlx::postgres::PgRow> {
+    // A source receipt is a read-modify-write on the hold state, so the row is
+    // locked for the whole transaction: a receipt that races a verification
+    // must observe the committed state instead of overwriting it.
+    sqlx::query("SELECT * FROM containment_actions WHERE tenant_id = $1 AND id = $2 FOR UPDATE")
         .bind(tenant_id)
         .bind(action_id)
         .fetch_optional(&mut **tx)
@@ -218,13 +330,90 @@ pub async fn create_containment(
     let unit = opt_str(&payload, "unit");
     let deadline_at = req_datetime(&payload, "deadline_at")?;
     let is_dry_run = dry_run(&payload);
+    // Item 11: the platform may only promise that shipments are blocked when
+    // the source system intercepts a concurrent shipment atomically.
+    let promise_shipment_block = opt_bool(&payload, "promise_shipment_block").unwrap_or(false);
+
+    // Item 9: the command carries the version of the target the decision was
+    // taken against and the authorization basis it was issued under. A caller may
+    // supply the command id so that the same id is never issued twice.
+    let basis = crate::routes::field(&payload, "authorization_basis")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let command = ControlCommand {
+        command_id: opt_str(&payload, "command_id")
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| business_code("CMD")),
+        target_source_system: target_source_system.clone(),
+        target_ref: target_ref.clone(),
+        target_version: opt_str(&payload, "target_version")
+            .unwrap_or_default()
+            .to_string(),
+        authorization: AuthorizationBasis {
+            kind: basis
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            reference: basis
+                .get("reference")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        },
+        deadline_at,
+    };
+    let authorization_basis = json!({
+        "kind": command.authorization.kind,
+        "reference": command.authorization.reference,
+    });
 
     let action_id = Uuid::new_v4();
-    let command_id = business_code("CMD");
+    let command_id = command.command_id.clone();
     let requested_at = Utc::now();
 
     let mut tx = begin_tenant(state.pool(), ctx.tenant_id()).await?;
     require_event(&mut tx, ctx.tenant_id(), event_id).await?;
+
+    let issued: Vec<String> = sqlx::query_scalar(
+        "SELECT command_id FROM containment_actions WHERE tenant_id = $1 AND command_id = $2",
+    )
+    .bind(ctx.tenant_id())
+    .bind(&command_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    validate_command(&command, &issued, requested_at).map_err(|error| command_error(&error))?;
+
+    if promise_shipment_block {
+        let assessment =
+            interception::assess_for(&mut tx, ctx.tenant_id(), &target_source_system).await?;
+        if !assessment.may_promise_blocked {
+            let blockers = interception::blockers_json(&assessment.blockers);
+            tx.rollback().await.ok();
+            security_audit(
+                &state,
+                &ctx,
+                "SECURITY_INTERCEPTION_PROMISE_REJECTED",
+                Some("CONTAINMENT_ACTION"),
+                None,
+                json!({
+                    "target_source_system": target_source_system,
+                    "command_id": command_id,
+                    "blockers": blockers,
+                }),
+            )
+            .await;
+            return Err(ApiError::unprocessable(
+                "INTERCEPTION_PROMISE_REFUSED",
+                "the platform may not promise that shipments are blocked for this source system",
+            )
+            .with_details(json!({
+                "target_source_system": target_source_system,
+                "blockers": blockers,
+            })));
+        }
+    }
 
     if is_dry_run {
         let preview = json!({
@@ -234,12 +423,15 @@ pub async fn create_containment(
             "hold_reason": hold_reason,
             "target_source_system": target_source_system,
             "target_ref": target_ref,
+            "target_version": command.target_version,
+            "authorization_basis": authorization_basis,
             "quantity": quantity,
             "unit": unit,
             "deadline_at": deadline_at,
             "status": initial_state().as_str(),
             "command_id": command_id,
             "requested_at": requested_at,
+            "shipment_block_promised": promise_shipment_block,
             "dry_run": true,
         });
         tx.rollback().await.ok();
@@ -249,9 +441,9 @@ pub async fn create_containment(
     sqlx::query(
         "INSERT INTO containment_actions
             (id, tenant_id, event_id, action_type, hold_reason, target_source_system,
-             target_ref, quantity, unit, deadline_at, status, command_id,
-             requested_by_actor_id, requested_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
+             target_ref, target_version, authorization_basis, quantity, unit, deadline_at,
+             status, command_id, requested_by_actor_id, requested_at, shipment_block_promised)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",
     )
     .bind(action_id)
     .bind(ctx.tenant_id())
@@ -260,6 +452,8 @@ pub async fn create_containment(
     .bind(&hold_reason)
     .bind(&target_source_system)
     .bind(&target_ref)
+    .bind(&command.target_version)
+    .bind(&authorization_basis)
     .bind(quantity)
     .bind(&unit)
     .bind(deadline_at)
@@ -267,6 +461,7 @@ pub async fn create_containment(
     .bind(&command_id)
     .bind(ctx.actor_id())
     .bind(requested_at)
+    .bind(promise_shipment_block)
     .execute(&mut *tx)
     .await?;
 
@@ -283,10 +478,13 @@ pub async fn create_containment(
                 "command_id": command_id,
                 "target_source_system": target_source_system,
                 "target_ref": target_ref,
+                "target_version": command.target_version,
+                "authorization_basis": authorization_basis,
                 "quantity": quantity,
                 "unit": unit,
                 "deadline_at": deadline_at,
                 "hold_reason": hold_reason,
+                "shipment_block_promised": promise_shipment_block,
             }),
         ),
     )
@@ -317,11 +515,14 @@ pub async fn create_containment(
                 "hold_reason": hold_reason,
                 "target_source_system": target_source_system,
                 "target_ref": target_ref,
+                "target_version": command.target_version,
+                "authorization_basis": authorization_basis,
                 "quantity": quantity,
                 "unit": unit,
                 "deadline_at": deadline_at,
                 "outbox_message_id": outbox_message_id,
                 "status": initial_state().as_str(),
+                "shipment_block_promised": promise_shipment_block,
             }),
         )
         .object("CONTAINMENT_ACTION", action_id)
@@ -385,6 +586,10 @@ pub async fn source_ack(
     let actual_raw = req_str(&payload, "actual_state")?;
     let evidence = parse_evidence_refs(&payload, "evidence")?;
     let is_dry_run = dry_run(&payload);
+    // Item 9: a receipt states the version of the target the source acted on, so
+    // a target that moved on after the decision is refused instead of being
+    // reported as isolated.
+    let receipt_target_version = opt_str(&payload, "target_version").unwrap_or_default();
 
     let reported = ReportedStatus::parse(&status_raw).ok_or_else(|| {
         ApiError::validation(format!("`{status_raw}` is not a known reported status"))
@@ -394,7 +599,7 @@ pub async fn source_ack(
     })?;
 
     let mut tx = begin_tenant(state.pool(), ctx.tenant_id()).await?;
-    let row = load_containment(&mut tx, ctx.tenant_id(), action_id).await?;
+    let row = load_containment_for_update(&mut tx, ctx.tenant_id(), action_id).await?;
 
     let current = ContainmentState::parse(row.get::<String, _>("status").as_str())
         .unwrap_or(ContainmentState::Pending);
@@ -403,6 +608,11 @@ pub async fn source_ack(
         source_system: row.get("target_source_system"),
         deadline_at: row.get("deadline_at"),
     };
+    let precondition = row
+        .get::<Option<String>, _>("target_version")
+        .unwrap_or_default();
+    assert_target_version(&precondition, &receipt_target_version)
+        .map_err(|error| command_error(&error))?;
 
     let received_at = Utc::now();
     let ack = SourceAck {
@@ -441,6 +651,7 @@ pub async fn source_ack(
     let ack_json = json!({
         "command_id": command_id,
         "source_system": source_system,
+        "target_version": receipt_target_version,
         "reported_status": reported,
         "actual_state": actual,
         "evidence": evidence_json,
@@ -450,15 +661,16 @@ pub async fn source_ack(
 
     sqlx::query(
         "INSERT INTO containment_acks
-            (id, tenant_id, action_id, command_id, source_system, reported_status,
-             actual_state, evidence, resulting_state, received_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+            (id, tenant_id, action_id, command_id, source_system, target_version,
+             reported_status, actual_state, evidence, resulting_state, received_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
     )
     .bind(Uuid::new_v4())
     .bind(ctx.tenant_id())
     .bind(action_id)
     .bind(&command_id)
     .bind(&source_system)
+    .bind(&receipt_target_version)
     .bind(reported_str(&reported))
     .bind(actual_str(&actual))
     .bind(&evidence_json)
@@ -495,6 +707,7 @@ pub async fn source_ack(
             json!({
                 "command_id": command_id,
                 "source_system": source_system,
+                "target_version": receipt_target_version,
                 "reported_status": reported_str(&reported),
                 "actual_state": actual_str(&actual),
                 "evidence": evidence_json,
@@ -518,6 +731,139 @@ pub async fn source_ack(
                 "action_id": action_id,
                 "command_id": command_id,
                 "status": next.as_str(),
+            }),
+        ),
+    )
+    .await?;
+
+    let row = load_containment(&mut tx, ctx.tenant_id(), action_id).await?;
+    let mut rendered = containment_json(&row);
+    rendered["previous_status"] = json!(current.as_str());
+    tx.commit().await?;
+
+    Ok(json_response(StatusCode::OK, rendered))
+}
+
+/// `POST /api/v1/containment-actions/{id}/manual-fallback`
+///
+/// An authorized human attests the actual on-site state when the source system
+/// cannot be reached. It is not a source receipt and never fabricates one, it
+/// requires a reason and evidence, and it never downgrades a verified hold.
+pub async fn manual_fallback(
+    State(state): State<AppState>,
+    ctx: ReqCtx,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiResult<Response> {
+    let action_id = parse_uuid(&id, "id")?;
+    let payload = parse_body(&body)?;
+
+    ctx.authorize(
+        &state,
+        Action::Sign,
+        Some("CONTAINMENT_ACTION"),
+        Some(action_id),
+    )
+    .await?;
+
+    let reason = req_str(&payload, "reason")?.to_string();
+    let actual_raw = req_str(&payload, "actual_state")?;
+    let evidence = parse_evidence_refs(&payload, "evidence")?;
+    let is_dry_run = dry_run(&payload);
+
+    let actual = ActualState::parse(&actual_raw).ok_or_else(|| {
+        ApiError::validation(format!("`{actual_raw}` is not a known actual state"))
+    })?;
+
+    let mut tx = begin_tenant(state.pool(), ctx.tenant_id()).await?;
+    let row = load_containment_for_update(&mut tx, ctx.tenant_id(), action_id).await?;
+    let current = ContainmentState::parse(row.get::<String, _>("status").as_str())
+        .unwrap_or(ContainmentState::Pending);
+
+    let performed_at = Utc::now();
+    let fallback = ManualFallback {
+        actual_state: actual,
+        reason: reason.clone(),
+        evidence: evidence.clone(),
+        performed_at,
+    };
+    let next =
+        apply_manual_fallback(current, &fallback).map_err(|error| containment_error(&error))?;
+
+    if is_dry_run {
+        tx.rollback().await.ok();
+        return Ok(json_response(
+            StatusCode::OK,
+            json!({
+                "id": action_id,
+                "status": next.as_str(),
+                "previous_status": current.as_str(),
+                "dry_run": true,
+            }),
+        ));
+    }
+
+    let evidence_json = serde_json::to_value(&evidence)
+        .map_err(|error| ApiError::internal(format!("evidence is not serialisable: {error}")))?;
+    let fallback_json = json!({
+        "kind": "MANUAL_FALLBACK",
+        "reason": reason,
+        "actual_state": actual_str(&actual),
+        "evidence": evidence_json,
+        "performed_by": ctx.actor_id(),
+        "performed_at": performed_at,
+        "resulting_state": next.as_str(),
+    });
+
+    sqlx::query(
+        "UPDATE containment_actions
+            SET status = $3,
+                acknowledged_at = COALESCE(acknowledged_at, CASE WHEN $3 = 'ACKNOWLEDGED' THEN now() END),
+                verified_at = COALESCE(verified_at, CASE WHEN $3 = 'VERIFIED' THEN now() END),
+                failed_at = COALESCE(failed_at, CASE WHEN $3 = 'FAILED' THEN now() END),
+                last_ack = $4,
+                updated_at = now()
+          WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(ctx.tenant_id())
+    .bind(action_id)
+    .bind(next.as_str())
+    .bind(&fallback_json)
+    .execute(&mut *tx)
+    .await?;
+
+    append_audit(
+        &mut tx,
+        AuditParams::new(
+            ctx.tenant_id(),
+            ctx.actor_kind(),
+            ctx.actor_id(),
+            "CONTAINMENT_MANUAL_FALLBACK",
+            "CONTAINMENT",
+            json!({
+                "reason": reason,
+                "actual_state": actual_str(&actual),
+                "evidence": evidence_json,
+                "previous_status": current.as_str(),
+                "resulting_status": next.as_str(),
+            }),
+        )
+        .object("CONTAINMENT_ACTION", action_id)
+        .request(ctx.request_id),
+    )
+    .await?;
+
+    insert_outbox(
+        &mut tx,
+        ctx.tenant_id(),
+        cloudevent(
+            "qms.containment.manual_fallback",
+            ctx.tenant_id(),
+            &action_id.to_string(),
+            json!({
+                "action_id": action_id,
+                "status": next.as_str(),
+                "actual_state": actual_str(&actual),
             }),
         ),
     )
@@ -970,6 +1316,114 @@ pub async fn list_recalls(
         StatusCode::OK,
         json!({ "items": items, "total": items.len() }),
     ))
+}
+
+/// `POST /api/v1/recalls/{id}/statutory`
+///
+/// Records statutory milestones and evidence. The clocks are never stored, so
+/// the response always carries the assessment as of now. A dry run writes
+/// nothing but still previews the assessment the recorded facts would produce.
+pub async fn record_statutory(
+    State(state): State<AppState>,
+    ctx: ReqCtx,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiResult<Response> {
+    let recall_id = parse_uuid(&id, "id")?;
+    let payload = parse_body(&body)?;
+
+    ctx.authorize(&state, Action::StartRecall, Some("RECALL"), Some(recall_id))
+        .await?;
+
+    let is_dry_run = dry_run(&payload);
+
+    let risk_known_at = opt_datetime(&payload, "risk_known_at")?;
+    let plan_reported_at = opt_datetime(&payload, "plan_reported_at")?;
+    let completed_at = opt_datetime(&payload, "completed_at")?;
+    let summary_reported_at = opt_datetime(&payload, "summary_reported_at")?;
+    let last_progress_report_at = opt_datetime(&payload, "last_progress_report_at")?;
+    let extension_until = opt_datetime(&payload, "extension_until")?;
+    let notification_failed_at = opt_datetime(&payload, "notification_failed_at")?;
+    let progress_report_exempt = opt_bool(&payload, "progress_report_exempt");
+    let sold_to_consumers = opt_bool(&payload, "sold_to_consumers");
+    let notification_sufficient = opt_bool(&payload, "notification_sufficient");
+    let extension_regulator_ref = opt_str(&payload, "extension_regulator_ref");
+
+    let mut tx = begin_tenant(state.pool(), ctx.tenant_id()).await?;
+    load_recall(&mut tx, ctx.tenant_id(), recall_id).await?;
+
+    sqlx::query(
+        "UPDATE recalls
+            SET risk_known_at = COALESCE($3, risk_known_at),
+                plan_reported_at = COALESCE($4, plan_reported_at),
+                completed_at = COALESCE($5, completed_at),
+                summary_reported_at = COALESCE($6, summary_reported_at),
+                last_progress_report_at = COALESCE($7, last_progress_report_at),
+                progress_report_exempt = COALESCE($8, progress_report_exempt),
+                extension_regulator_ref = COALESCE($9, extension_regulator_ref),
+                extension_until = COALESCE($10, extension_until),
+                sold_to_consumers = COALESCE($11, sold_to_consumers),
+                notification_sufficient = COALESCE($12, notification_sufficient),
+                notification_failed_at = COALESCE($13, notification_failed_at),
+                updated_at = now()
+          WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(ctx.tenant_id())
+    .bind(recall_id)
+    .bind(risk_known_at)
+    .bind(plan_reported_at)
+    .bind(completed_at)
+    .bind(summary_reported_at)
+    .bind(last_progress_report_at)
+    .bind(progress_report_exempt)
+    .bind(extension_regulator_ref.clone())
+    .bind(extension_until)
+    .bind(sold_to_consumers)
+    .bind(notification_sufficient)
+    .bind(notification_failed_at)
+    .execute(&mut *tx)
+    .await?;
+
+    append_audit(
+        &mut tx,
+        AuditParams::new(
+            ctx.tenant_id(),
+            ctx.actor_kind(),
+            ctx.actor_id(),
+            "RECALL_STATUTORY_RECORDED",
+            "RECALL",
+            json!({
+                "risk_known_at": risk_known_at,
+                "plan_reported_at": plan_reported_at,
+                "completed_at": completed_at,
+                "summary_reported_at": summary_reported_at,
+                "last_progress_report_at": last_progress_report_at,
+                "progress_report_exempt": progress_report_exempt,
+                "extension_regulator_ref": extension_regulator_ref,
+                "extension_until": extension_until,
+                "sold_to_consumers": sold_to_consumers,
+                "notification_sufficient": notification_sufficient,
+                "notification_failed_at": notification_failed_at,
+            }),
+        )
+        .object("RECALL", recall_id)
+        .request(ctx.request_id),
+    )
+    .await?;
+
+    let row = load_recall(&mut tx, ctx.tenant_id(), recall_id).await?;
+    let mut rendered = recall_json(&row);
+
+    if is_dry_run {
+        tx.rollback().await.ok();
+        if let Value::Object(map) = &mut rendered {
+            map.insert("dry_run".to_string(), json!(true));
+        }
+        return Ok(json_response(StatusCode::OK, rendered));
+    }
+
+    tx.commit().await?;
+    Ok(json_response(StatusCode::OK, rendered))
 }
 
 #[derive(Debug, Deserialize)]

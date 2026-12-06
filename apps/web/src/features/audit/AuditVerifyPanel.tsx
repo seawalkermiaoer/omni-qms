@@ -1,3 +1,4 @@
+import { formatNumber, useTranslation } from '@/shared/i18n'
 import type { AuditVerifyResult } from '@/shared/types'
 
 export interface AuditVerifyPanelProps {
@@ -7,30 +8,32 @@ export interface AuditVerifyPanelProps {
 }
 
 export function AuditVerifyPanel({ pending, result, onVerify }: AuditVerifyPanelProps) {
+  const { t } = useTranslation()
   return (
     <section className="audit-verify-panel">
-      <h3>审计哈希链</h3>
+      <h3>{t('audit.heading')}</h3>
       <button type="button" disabled={pending} onClick={onVerify}>
-        SM3 哈希链一键验真
+        {t('audit.verify')}
       </button>
 
       {result === null ? (
-        <p>尚未验真</p>
+        <p>{t('audit.notVerified')}</p>
       ) : (
         <>
           {result.valid ? (
             <div className="audit-valid">
-              <span>哈希链完整</span>
-              <span>已校验 {result.checkedRows} 条</span>
+              <span>{t('audit.valid')}</span>
+              <span>{t('audit.checked', { value: formatNumber(result.checkedRows) })}</span>
               {result.tipHash !== null && <code>{result.tipHash}</code>}
             </div>
           ) : (
             <div role="alert" className="audit-broken">
-              检测到篡改，断裂位置 seq_id={result.brokenSeqId ?? '未知'}
-              <span>已校验 {result.checkedRows} 条</span>
+              {t('audit.broken', { sequence: result.brokenSeqId ?? t('audit.unknown') })}
+              <span>{t('audit.checked', { value: formatNumber(result.checkedRows) })}</span>
               {result.tipHash !== null && <code>{result.tipHash}</code>}
             </div>
           )}
+          <p>{t('audit.originalText')}</p>
           <p className="audit-limitation">{result.limitation}</p>
         </>
       )}

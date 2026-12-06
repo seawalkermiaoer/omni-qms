@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
+import { i18n } from '@/shared/i18n'
 import userEvent from '@testing-library/user-event'
 import { EventWorkbench } from './EventWorkbench'
 import type { QualityEvent } from '@/shared/types'
@@ -36,6 +37,42 @@ const event: QualityEvent = {
 }
 
 describe('EventWorkbench', () => {
+  it('switches visible validation while leaving user data, citations and revision payloads intact', async () => {
+    const onSave = vi.fn()
+    const user = userEvent.setup()
+    render(<EventWorkbench event={event} onSave={onSave} />)
+
+    await user.click(screen.getByRole('button', { name: '查看引用 doc-1' }))
+    await user.click(screen.getByRole('button', { name: '保存修订' }))
+    await act(async () => { await i18n.changeLanguage('en') })
+    expect(screen.getByRole('alert')).toHaveTextContent('A reason for change is required')
+    expect(screen.getByText('AI drafted')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Source facts' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: event.title })).toBeInTheDocument()
+    expect(screen.getByText('杀菌温度不得低于 72℃。')).toBeInTheDocument()
+    expect(screen.getByLabelText('Description')).toHaveValue(event.description)
+    expect(screen.getByText('SOURCE_RECORD_VERSION · LIMS-100 · v3')).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('Reason for change'), '现场复核')
+    await user.click(screen.getByRole('button', { name: 'Save revision' }))
+    expect(onSave).toHaveBeenCalledWith({
+      description: event.description, reasonForChange: '现场复核', version: 1,
+    })
+    await act(async () => { await i18n.changeLanguage('zh-CN') })
+    expect(screen.getByRole('button', { name: '保存修订' })).toBeInTheDocument()
+    expect(screen.getByLabelText('修改原因')).toHaveValue('现场复核')
+  })
+
+  it('retranslates a visible save failure after switching language', async () => {
+    const user = userEvent.setup()
+    render(<EventWorkbench event={event} onSave={vi.fn().mockRejectedValue(null)} />)
+    await user.type(screen.getByLabelText('修改原因'), '现场复核')
+    await user.click(screen.getByRole('button', { name: '保存修订' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('保存失败')
+    await act(async () => { await i18n.changeLanguage('en') })
+    expect(screen.getByRole('alert')).toHaveTextContent('Save failed')
+  })
+
   it('展示状态、来源事实版本与引用原文', async () => {
     const user = userEvent.setup()
     render(<EventWorkbench event={event} onSave={vi.fn()} />)

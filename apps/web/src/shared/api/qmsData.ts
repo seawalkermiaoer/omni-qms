@@ -1,5 +1,5 @@
 import type { ApiClient } from '@/shared/api/client'
-import type { AuditEntry, QmsDataApi } from '@/shared/api/data'
+import type { AuditEntry, QmsDataApi, ReplayOutboxInput } from '@/shared/api/data'
 import {
   auditListWireSchema,
   auditVerifyWireSchema,
@@ -11,10 +11,13 @@ import {
   esignResponseWireSchema,
   eventListWireSchema,
   eventWireSchema,
+  outboxListWireSchema,
+  outboxWireSchema,
   recallBalanceWireSchema,
   recallListWireSchema,
   recallWireSchema,
   revisionResponseWireSchema,
+  sourceFreshnessListWireSchema,
 } from '@/shared/api/wire'
 import type {
   AuditVerifyResult,
@@ -28,11 +31,13 @@ import type {
   EffectivenessInput,
   EffectivenessResult,
   EvidenceRefInput,
+  OutboxMessage,
   QualityEvent,
   RecallBalanceResult,
   RecallCase,
   RecallCategory,
   RecallQuantitiesInput,
+  SourceFreshness,
 } from '@/shared/types'
 
 function optionalString(value: unknown): string | null {
@@ -90,6 +95,8 @@ function mapContainment(
     commandId: item.command_id,
     sourceSystem: item.target_source_system,
     actualState: optionalString(item.actual_state),
+    verificationKind: optionalString(item.verification_kind),
+    escalation: optionalString(item.escalation),
     evidence: (item.evidence ?? []).map(
       (evidence) => `${evidence.ref_type} · ${evidence.ref_id} · v${evidence.version}`,
     ),
@@ -134,6 +141,31 @@ function mapEvent(wire: ReturnType<typeof eventWireSchema.parse>): QualityEvent 
       ),
     },
     closedAt: optionalString(wire.closed_at),
+  }
+}
+
+function mapOutbox(wire: ReturnType<typeof outboxWireSchema.parse>): OutboxMessage {
+  const cloudevent = wire.cloudevent
+  const data = cloudevent?.['data']
+  const payload =
+    typeof data === 'object' && data !== null && !Array.isArray(data)
+      ? (data as Record<string, unknown>)
+      : {}
+  return {
+    id: wire.id,
+    status: wire.status,
+    attempts: wire.attempts,
+    maxAttempts: wire.max_attempts,
+    commandId: optionalString(payload['command_id']),
+    targetSystem: optionalString(payload['target_source_system']),
+    targetRef: optionalString(payload['target_ref']),
+    lastError: optionalString(wire.last_error),
+    claimedBy: optionalString(wire.claimed_by),
+    claimExpiresAt: optionalString(wire.claim_expires_at),
+    nextAttemptAt: optionalString(wire.next_attempt_at),
+    deadLetteredAt: optionalString(wire.dead_lettered_at),
+    publishedAt: optionalString(wire.published_at),
+    createdAt: optionalString(wire.created_at),
   }
 }
 
@@ -218,6 +250,11 @@ export function createQmsDataApi(client: ApiClient): QmsDataApi {
           hold_reason: input.holdReason,
           target_source_system: input.targetSourceSystem,
           target_ref: input.targetRef,
+          target_version: input.targetVersion,
+          authorization_basis: {
+            kind: input.authorizationKind,
+            reference: input.authorizationReference,
+          },
           quantity: input.quantity,
           unit: input.unit,
           deadline_at: input.deadlineAt,
@@ -278,6 +315,15 @@ export function createQmsDataApi(client: ApiClient): QmsDataApi {
           status: check.result === 'PASS' ? 'PASSED' : 'FAILED',
           detail: check.detail ?? '',
         })),
+        goldenLoop: wire.golden_loop.map((step) => ({
+          step: step.step,
+          name: step.name,
+          selfTest: step.self_test,
+          status: step.result === 'PASS' ? 'PASSED' : 'FAILED',
+          measurements: step.measurements,
+        })),
+        goldenLoopNote: wire.golden_loop_note,
+        substitutesForCustomerAcceptance: wire.substitutes_for_customer_acceptance,
       }
       return report
     },
@@ -383,6 +429,74 @@ export function createQmsDataApi(client: ApiClient): QmsDataApi {
         explanationsCount: wire.explanations_count ?? 0,
       }
       return result
+    },
+
+    async listOutboxMessages() {
+      const body = await client.request('/api/v1/outbox?limit=200', {
+        method: 'GET',
+        schema: outboxListWireSchema,
+      })
+      return body.items.map(mapOutbox)
+    },
+
+    async replayOutboxMessage(input: ReplayOutboxInput) {
+      const wire = await client.request(`/api/v1/outbox/${input.outboxId}/replay`, {
+        method: 'POST',
+        idempotencyKey: newIdempotencyKey(),
+        body: { reason: input.reason, dry_run: false },
+        schema: outboxWireSchema,
+      })
+      return mapOutbox(wire)
+    },
+
+    async listSourceFreshness() {
+      const body = await client.request('/api/v1/source-freshness', {
+        method: 'GET',
+        schema: sourceFreshnessListWireSchema,
+      })
+      return body.items.map(
+        (item): SourceFreshness => ({
+          sourceSystem: item.source_system,
+          status: item.status,
+          lastIngestedAt: optionalString(item.last_ingested_at),
+          maxAgeSeconds: item.max_age_seconds,
+          ageSeconds: typeof item.age_seconds === 'number' ? item.age_seconds : null,
+          declaredRunCount: item.declared_run_count,
+          unreconciledRuns: item.unreconciled_runs,
+          freshnessLimitAgreed: item.freshness_limit_agreed,
+          responsibility:
+            item.responsibility === null || item.responsibility === undefined
+              ? null
+              : {
+                  sourceSystem: item.responsibility.source_system,
+                  dataset: item.responsibility.dataset,
+                  masterSystem: item.responsibility.master_system,
+                  businessOwner: item.responsibility.business_owner,
+                  interfaceOwner: item.responsibility.interface_owner,
+                  accessScope: item.responsibility.access_scope,
+                  qualityPurpose: item.responsibility.quality_purpose,
+                  retentionRequirement: item.responsibility.retention_requirement,
+                  riskLevel: item.responsibility.risk_level,
+                },
+          escalation:
+            item.escalation === null || item.escalation === undefined
+              ? null
+              : {
+                  sourceSystem: item.escalation.source_system,
+                  riskLevel: item.escalation.risk_level,
+                  businessOwner: item.escalation.business_owner,
+                  interfaceOwner: item.escalation.interface_owner,
+                  reasons: item.escalation.reasons.map((reason) => ({
+                    reason: reason.reason,
+                    syncRunId: optionalString(reason.sync_run_id),
+                    ageSeconds: typeof reason.age_seconds === 'number' ? reason.age_seconds : null,
+                    maxAgeSeconds:
+                      typeof reason.max_age_seconds === 'number' ? reason.max_age_seconds : null,
+                    gaps: reason.gaps ?? [],
+                  })),
+                },
+        }),
+      )
     },
   }
 }

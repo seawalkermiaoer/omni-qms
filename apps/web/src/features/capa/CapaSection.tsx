@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { translateError, useTranslation } from '@/shared/i18n'
 import { useMutation } from '@tanstack/react-query'
 import { CapaPanel } from '@/features/capa/CapaPanel'
 import { CapaPlanForm } from '@/features/capa/CapaPlanForm'
@@ -10,14 +11,21 @@ export interface CapaSectionProps {
   eventId: string | null
 }
 
-function errorMessage(cause: unknown): string {
-  return cause instanceof Error ? cause.message : 'CAPA 操作失败'
-}
-
 export function CapaSection({ api, eventId }: CapaSectionProps) {
+  const { t, i18n } = useTranslation()
+
+  function errorMessage(cause: unknown): string {
+    const code = cause instanceof Error
+      ? ('code' in cause && typeof cause.code === 'string' ? cause.code : cause.message)
+      : ''
+    const key = `capa.errors.${code}`
+    const detail = translateError(cause, 'capa.operationFailed')
+    return i18n.exists(key) ? `${t(key)} — ${detail}` : detail
+  }
+
   const [capa, setCapa] = useState<Capa | null>(null)
   const [result, setResult] = useState<EffectivenessResult | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ cause: unknown } | null>(null)
 
   const createMutation = useMutation({
     mutationFn: (input: CapaPlanInput) => api.createCapa(input),
@@ -26,7 +34,7 @@ export function CapaSection({ api, eventId }: CapaSectionProps) {
       setResult(null)
       setError(null)
     },
-    onError: (cause) => setError(errorMessage(cause)),
+    onError: (cause) => setError({ cause }),
   })
 
   const effectivenessMutation = useMutation({
@@ -35,14 +43,14 @@ export function CapaSection({ api, eventId }: CapaSectionProps) {
       setResult(submitted)
       setError(null)
     },
-    onError: (cause) => setError(errorMessage(cause)),
+    onError: (cause) => setError({ cause }),
   })
 
   return (
     <section className="capa-section">
-      <h2>CAPA 与有效性评审</h2>
+      <h2>{t('capa.heading')}</h2>
 
-      {error !== null && <p role="alert">{error}</p>}
+      {error !== null && <p role="alert">{errorMessage(error.cause)}</p>}
 
       {capa === null ? (
         <CapaPlanForm

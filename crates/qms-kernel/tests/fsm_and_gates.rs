@@ -412,6 +412,7 @@ fn missing_unreviewed_expired_and_abnormal_tests_all_block_closure() {
             status: qms_kernel::capa::CapaState::Effective,
         }),
         effectiveness_reviewed: true,
+        source_sync: vec![],
         as_of,
     };
 
@@ -474,6 +475,7 @@ fn stale_evidence_and_unverified_containment_block_closure() {
             status: qms_kernel::capa::CapaState::Effective,
         }),
         effectiveness_reviewed: true,
+        source_sync: vec![],
         as_of,
     };
 
@@ -519,6 +521,7 @@ fn clean_closure_input_has_no_blockers() {
             status: qms_kernel::capa::CapaState::Effective,
         }),
         effectiveness_reviewed: true,
+        source_sync: vec![],
         as_of,
     };
     assert!(assess_closure(&input).is_clear());

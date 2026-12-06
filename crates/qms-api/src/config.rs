@@ -79,6 +79,8 @@ pub struct AppConfig {
     pub session_ttl_seconds: i64,
     /// Whether the seeded demo actors and tokens may be used at all.
     pub allow_seeded_demo: bool,
+    /// Root of the content-addressed object store that holds attachment bytes.
+    pub object_store_root: std::path::PathBuf,
 }
 
 fn env_string(name: &str) -> Option<String> {
@@ -87,6 +89,12 @@ fn env_string(name: &str) -> Option<String> {
 
 fn env_uuid(name: &str) -> Option<Uuid> {
     env_string(name).and_then(|value| Uuid::parse_str(value.trim()).ok())
+}
+
+fn default_object_store_root() -> std::path::PathBuf {
+    env_string("QMS_OBJECT_STORE_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("omni-qms-object-store"))
 }
 
 impl AppConfig {
@@ -127,6 +135,7 @@ impl AppConfig {
             source_b_tenant_id: None,
             session_ttl_seconds: 3600,
             allow_seeded_demo: false,
+            object_store_root: default_object_store_root(),
         }
     }
 
@@ -150,6 +159,7 @@ impl AppConfig {
             source_b_tenant_id: env_uuid("QMS_SOURCE_B_TENANT_ID"),
             session_ttl_seconds,
             allow_seeded_demo: env != AppEnv::Production,
+            object_store_root: default_object_store_root(),
         }
     }
 

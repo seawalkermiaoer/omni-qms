@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
+import { formatDateTime, i18n } from '@/shared/i18n'
 import userEvent from '@testing-library/user-event'
 import { RecallPanel } from '@/features/recalls/RecallPanel'
 import type { RecallCase } from '@/shared/types'
@@ -18,6 +19,32 @@ async function fillRow(index: number, lotRef: string, quantity: string, category
 }
 
 describe('召回数量平衡', () => {
+  it('switches existing validation and row labels and retains enum payloads', async () => {
+    const onSubmit = vi.fn()
+    render(<RecallPanel recall={recall} onSubmitQuantities={onSubmit} asOf="2026-12-05T01:00:00Z" />)
+    await userEvent.click(screen.getByRole('button', { name: '提交数量核对' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('召回数量必须为非负整数')
+    await act(async () => { await i18n.changeLanguage('en') })
+    expect(screen.getByRole('alert')).toHaveTextContent('Recall quantities must be non-negative integers')
+    expect(screen.getByRole('heading', { name: `Level 2 recall · ${recall.scope}` })).toBeInTheDocument()
+    expect(screen.getByText(`Started: ${formatDateTime(recall.startedAt)}`)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove lot 1' })).toBeDisabled()
+    await userEvent.type(screen.getByLabelText('Affected quantity'), '1234')
+    await userEvent.type(screen.getByLabelText('Lot number 1'), '原始批号-A')
+    await userEvent.type(screen.getByLabelText('Quantity 1'), '1234')
+    await userEvent.selectOptions(screen.getByLabelText('Destination 1'), 'DISPOSED')
+    expect(screen.getByRole('option', { name: 'Disposed' })).toHaveValue('DISPOSED')
+    expect(screen.getByText('Total 1,234')).toBeInTheDocument()
+    expect(screen.getByText('Balanced')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Submit quantity reconciliation' }))
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+      asOf: '2026-12-05T01:00:00Z',
+      affectedQuantity: 1234,
+      allocations: [{ lotRef: '原始批号-A', quantity: 1234, unit: 'kg', category: 'DISPOSED' }],
+      explanations: [],
+    }))
+  })
+
   it('按批号分配且合计等于受影响数量时显示已平衡', async () => {
     const onSubmit = vi.fn()
     render(<RecallPanel recall={recall} onSubmitQuantities={onSubmit} asOf="2026-12-05T01:00:00Z" />)

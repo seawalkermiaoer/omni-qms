@@ -62,6 +62,6 @@ describe('API client', () => {
 
     await expect(
       client.request('/api/v1/events/event-1', { method: 'GET', schema: eventSchema }),
-    ).rejects.toThrow('API 响应不符合契约')
+    ).rejects.toThrow('errors.contract')
   })
 })

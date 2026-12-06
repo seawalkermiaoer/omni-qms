@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ClosureGate } from './ClosureGate'
+import { translateError, useTranslation } from '@/shared/i18n'
 import type { ActorType } from '@/shared/types'
 
 export type SigningMeaning = 'REVIEW' | 'CLOSE'
@@ -16,40 +17,41 @@ export interface SignaturePanelProps {
 }
 
 export function SignaturePanel({ actorType, blockers, onSign }: SignaturePanelProps) {
+  const { t } = useTranslation()
   const [password, setPassword] = useState('')
   const [signingMeaning, setSigningMeaning] = useState<SigningMeaning>('REVIEW')
-  const [error, setError] = useState('')
+  const [error, setError] = useState<{ key: string; cause?: unknown } | null>(null)
 
   const handleSign = async () => {
     if (password.trim() === '') {
-      setError('必须输入签署密码')
+      setError({ key: 'events.signature.passwordRequired' })
       return
     }
 
-    setError('')
+    setError(null)
     try {
       await onSign({ password, signingMeaning })
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '签署失败')
+      setError({ key: 'events.signature.failed', cause })
     }
   }
 
   return (
     <section className="signature-panel">
-      <h3>电子签名</h3>
-      <p>当前身份：{actorType}</p>
+      <h3>{t('events.signature.title')}</h3>
+      <p>{t('events.signature.actor', { actor: t(`events.actor.${actorType}`) })}</p>
 
-      <label htmlFor="signing-meaning">签名含义</label>
+      <label htmlFor="signing-meaning">{t('events.signature.meaning')}</label>
       <select
         id="signing-meaning"
         value={signingMeaning}
         onChange={(event) => setSigningMeaning(event.target.value === 'CLOSE' ? 'CLOSE' : 'REVIEW')}
       >
-        <option value="REVIEW">审阅确认</option>
-        <option value="CLOSE">关闭放行</option>
+        <option value="REVIEW">{t('events.signature.review')}</option>
+        <option value="CLOSE">{t('events.signature.close')}</option>
       </select>
 
-      <label htmlFor="signing-password">签署密码</label>
+      <label htmlFor="signing-password">{t('events.signature.password')}</label>
       <input
         id="signing-password"
         type="password"
@@ -60,12 +62,12 @@ export function SignaturePanel({ actorType, blockers, onSign }: SignaturePanelPr
 
       <ClosureGate
         blockers={blockers}
-        actionLabel={signingMeaning === 'CLOSE' ? '确认签署并关闭' : '确认签署审阅'}
+        actionLabel={t(signingMeaning === 'CLOSE' ? 'events.signature.confirmClose' : 'events.signature.confirmReview')}
         disabled={signingMeaning === 'CLOSE' && blockers.length > 0}
         onConfirm={() => void handleSign()}
       />
 
-      {error !== '' && <p role="alert">{error}</p>}
+      {error !== null && <p role="alert">{translateError(error.cause, error.key)}</p>}
     </section>
   )
 }

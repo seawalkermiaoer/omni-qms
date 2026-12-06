@@ -46,10 +46,10 @@ describe('calculateAllocationBalance', () => {
 
   it('拒绝负数与非整数数量', () => {
     expect(() => calculateAllocationBalance(10, [allocation('LOT-A', -1, 'DISPOSED')])).toThrow(
-      '召回数量必须为非负整数',
+      'recalls.validation.quantity',
     )
     expect(() => calculateAllocationBalance(10, [allocation('LOT-A', 1.5, 'DISPOSED')])).toThrow(
-      '召回数量必须为非负整数',
+      'recalls.validation.quantity',
     )
   })
 
@@ -59,12 +59,12 @@ describe('calculateAllocationBalance', () => {
         allocation('LOT-A', 100, 'INVENTORY_HELD'),
         allocation('LOT-A', 100, 'DISPOSED'),
       ]),
-    ).toThrow('同一批号不能重复分配')
+    ).toThrow('recalls.validation.duplicateLot')
   })
 
   it('批号不能为空', () => {
     expect(() => calculateAllocationBalance(10, [allocation('  ', 10, 'DISPOSED')])).toThrow(
-      '批号不能为空',
+      'recalls.validation.lotRequired',
     )
   })
 })

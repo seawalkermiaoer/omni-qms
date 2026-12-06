@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { translateError, useTranslation } from '@/shared/i18n'
 
 export interface ErrorBoundaryProps {
   children: ReactNode
@@ -23,13 +24,16 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     const { error } = this.state
     if (error === null) return this.props.children
 
-    return (
-      <div role="alert" className="error-boundary">
-        <p>{error.message}</p>
-        <button type="button" onClick={() => this.setState({ error: null })}>
-          重试
-        </button>
-      </div>
-    )
+    return <ErrorFallback error={error} onRetry={() => this.setState({ error: null })} />
   }
+}
+
+function ErrorFallback({ error, onRetry }: { error: Error; onRetry: () => void }) {
+  const { t } = useTranslation()
+  return (
+    <div role="alert" className="error-boundary">
+      <p>{translateError(error, 'errors.contract')}</p>
+      <button type="button" onClick={onRetry}>{t('app.retry')}</button>
+    </div>
+  )
 }

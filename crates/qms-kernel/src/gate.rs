@@ -75,6 +75,10 @@ pub enum Action {
     CloseRecord,
     Release,
     StartRecall,
+    ConfigureRetention,
+    ApproveDisposal,
+    SubmitRegulatoryReport,
+    ManagePartyBinding,
 }
 
 impl Action {
@@ -91,6 +95,10 @@ impl Action {
             Action::CloseRecord => "CLOSE_RECORD",
             Action::Release => "RELEASE",
             Action::StartRecall => "START_RECALL",
+            Action::ConfigureRetention => "CONFIGURE_RETENTION",
+            Action::ApproveDisposal => "APPROVE_DISPOSAL",
+            Action::SubmitRegulatoryReport => "SUBMIT_REGULATORY_REPORT",
+            Action::ManagePartyBinding => "MANAGE_PARTY_BINDING",
         }
     }
 }
@@ -322,7 +330,11 @@ pub fn required_gate(action: Action) -> Gate {
         | Action::Sign
         | Action::CloseRecord
         | Action::Release
-        | Action::StartRecall => Gate::G3,
+        | Action::StartRecall
+        | Action::ConfigureRetention
+        | Action::ApproveDisposal
+        | Action::SubmitRegulatoryReport
+        | Action::ManagePartyBinding => Gate::G3,
     }
 }
 
@@ -350,7 +362,11 @@ pub fn authorize(actor: &Actor, action: Action) -> Result<Gate, Denial> {
         | Action::Sign
         | Action::CloseRecord
         | Action::Release
-        | Action::StartRecall => match actor.kind {
+        | Action::StartRecall
+        | Action::ConfigureRetention
+        | Action::ApproveDisposal
+        | Action::SubmitRegulatoryReport
+        | Action::ManagePartyBinding => match actor.kind {
             IdentityKind::Agent => Err(Denial::AgentHighRiskRejected {
                 action,
                 required: Gate::G3,

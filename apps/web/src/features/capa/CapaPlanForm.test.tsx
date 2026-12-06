@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
+import { i18n } from '@/shared/i18n'
 import userEvent from '@testing-library/user-event'
 import { CapaPlanForm } from '@/features/capa/CapaPlanForm'
 
@@ -18,6 +19,34 @@ async function fillValidPlan() {
 }
 
 describe('CAPA 计划', () => {
+  it('switches validation and labels without changing a drafted plan or ISO dates', async () => {
+    const onSubmit = vi.fn()
+    render(<CapaPlanForm eventId="event-1" onSubmit={onSubmit} />)
+    await userEvent.click(screen.getByRole('button', { name: '提交 CAPA 计划' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('必须填写 CAPA 标题')
+
+    await fillValidPlan()
+    await act(async () => { await i18n.changeLanguage('en') })
+
+    expect(screen.getByRole('heading', { name: 'New CAPA plan' })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('A CAPA title is required')
+    expect(screen.getByRole('alert')).not.toHaveTextContent('必须填写 CAPA 标题')
+    expect(screen.getByLabelText('CAPA title')).toHaveValue('冷链偏离 CAPA')
+    expect(screen.getByLabelText('Root cause evidence ID 1')).toHaveValue('source-1')
+    expect(screen.getByLabelText('Root cause evidence version 1')).toHaveValue('1')
+    expect(screen.getByLabelText('Observation window start')).toHaveValue('2026-11-01T00:00:00Z')
+    await userEvent.click(screen.getByRole('button', { name: 'Submit CAPA plan' }))
+
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+      title: '冷链偏离 CAPA',
+      rootCause: '转运车保温失效',
+      rootCauseEvidence: [{ refType: 'SOURCE_RECORD_VERSION', refId: 'source-1', version: '1' }],
+      observationWindowStart: '2026-11-01T00:00:00Z',
+      observationWindowEnd: '2026-12-01T00:00:00Z',
+      dueDate: '2026-12-31T00:00:00Z',
+    }))
+  })
+
   it('缺少判定标准或根因证据时不可提交', async () => {
     const onSubmit = vi.fn()
     render(<CapaPlanForm eventId="event-1" onSubmit={onSubmit} />)

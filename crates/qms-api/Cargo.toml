@@ -19,6 +19,10 @@ path = "src/main.rs"
 name = "qms-admin"
 path = "src/bin/qms-admin.rs"
 
+[[bin]]
+name = "qms-outbox-worker"
+path = "src/bin/qms-outbox-worker.rs"
+
 [dependencies]
 qms-kernel = { path = "../qms-kernel" }
 axum.workspace = true
@@ -31,6 +35,7 @@ chrono.workspace = true
 argon2.workspace = true
 sm3.workspace = true
 thiserror.workspace = true
+base64 = "0.22"
 url = "2.5"
 
 [dev-dependencies]

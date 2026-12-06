@@ -44,6 +44,7 @@ const containment: ContainmentAction = {
   commandId: 'CMD-001',
   sourceSystem: 'WMS',
   actualState: null,
+  verificationKind: null, escalation: null,
   evidence: [],
   verifiedAt: null,
 }
@@ -56,7 +57,7 @@ function fakeApi(overrides: Partial<QmsDataApi> = {}): QmsDataApi {
     signEvent: vi.fn(async () => undefined),
     transitionEvent: vi.fn(async () => undefined),
     listContainmentActions: vi.fn(async () => []),
-    createContainmentAction: vi.fn(async () => containment ?? { id: 'ca-new', actionType: 'LOT_HOLD' as const, instruction: 'LOT_HOLD LOT-1', status: 'PENDING' as const, commandId: 'CMD-NEW', sourceSystem: 'WMS', actualState: null, evidence: [], verifiedAt: null }),
+    createContainmentAction: vi.fn(async () => containment ?? { id: 'ca-new', actionType: 'LOT_HOLD' as const, instruction: 'LOT_HOLD LOT-1', status: 'PENDING' as const, commandId: 'CMD-NEW', sourceSystem: 'WMS', actualState: null, verificationKind: null, escalation: null, evidence: [], verifiedAt: null }),
     listAuditEntries: vi.fn(async () => []),
     verifyAuditChain: vi.fn(async () => ({
       valid: true,
@@ -68,6 +69,9 @@ function fakeApi(overrides: Partial<QmsDataApi> = {}): QmsDataApi {
     runAutoOq: vi.fn(async () => ({
       disclaimer: 'Auto-OQ 是测试证据，不是认证结论',
       cases: [{ id: 'G3', title: 'G3 代理签署拦截', status: 'PASSED' as const, detail: '403' }],
+      goldenLoop: [],
+      goldenLoopNote: '',
+      substitutesForCustomerAcceptance: false,
     })),
     createCapa: vi.fn(async () => {
       throw new Error('unused')
@@ -83,6 +87,11 @@ function fakeApi(overrides: Partial<QmsDataApi> = {}): QmsDataApi {
       categories: {},
       explanationsCount: 0,
     })),
+    listOutboxMessages: vi.fn(async () => []),
+    replayOutboxMessage: vi.fn(async () => {
+      throw new Error('unused')
+    }),
+    listSourceFreshness: vi.fn(async () => []),
     ...overrides,
   }
 }
@@ -169,15 +178,14 @@ describe('质量工作台', () => {
     )
   })
 
-  it('可触发哈希链验真与 Auto-OQ 报告', async () => {
+  it('工作台聚焦事件处理，不加载独立的系统与召回页面', async () => {
     const api = fakeApi()
     renderPage(api)
 
-    await userEvent.click(await screen.findByRole('button', { name: 'SM3 哈希链一键验真' }))
-    expect(await screen.findByText('哈希链完整')).toBeInTheDocument()
-
-    await userEvent.click(screen.getByRole('button', { name: '运行 Auto-OQ 验证报告' }))
-    expect(await screen.findByText('通过 1')).toBeInTheDocument()
-    expect(screen.getByText('Auto-OQ 是测试证据，不是认证结论')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: event.title })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'SM3 哈希链一键验真' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '运行 Auto-OQ 验证报告' })).not.toBeInTheDocument()
+    expect(api.listRecalls).not.toHaveBeenCalled()
+    expect(api.listSourceFreshness).not.toHaveBeenCalled()
   })
 })

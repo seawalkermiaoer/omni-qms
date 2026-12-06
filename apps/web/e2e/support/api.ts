@@ -12,6 +12,7 @@ export const apiBaseUrl = (process.env.E2E_API_BASE_URL ?? 'http://127.0.0.1:808
 
 export const AGENT_TOKEN = process.env.QMS_AGENT_TOKEN ?? ''
 export const SOURCE_TOKEN = process.env.QMS_SOURCE_TOKEN ?? ''
+export const SOURCE_B_TOKEN = process.env.QMS_SOURCE_B_TOKEN ?? ''
 
 export interface Credentials {
   email: string
@@ -33,9 +34,16 @@ export const TENANT_B_QA: Credentials = {
   password: process.env.E2E_TENANT_B_PASSWORD ?? 'QaPass456!',
 }
 
+export const OPERATOR: Credentials = {
+  email: process.env.E2E_OPERATOR_EMAIL ?? 'operator@example.test',
+  password: process.env.E2E_OPERATOR_PASSWORD ?? 'Operator789!',
+}
+
 export interface ApiResult<T = Record<string, unknown>> {
   status: number
   body: T
+  /** True when the platform answered from the stored result of the same key. */
+  replayed: boolean
 }
 
 export interface CallOptions {
@@ -48,7 +56,7 @@ export interface CallOptions {
 }
 
 export async function call<T = Record<string, unknown>>(
-  method: 'GET' | 'POST' | 'PATCH',
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT',
   path: string,
   options: CallOptions = {},
 ): Promise<ApiResult<T>> {
@@ -71,6 +79,7 @@ export async function call<T = Record<string, unknown>>(
   return {
     status: response.status,
     body: (text === '' ? null : JSON.parse(text)) as T,
+    replayed: response.headers.get('x-idempotent-replay') === 'true',
   }
 }
 
@@ -130,9 +139,14 @@ export interface SourceRecordInput {
   objectId?: string
   unit?: string
   siteId?: string
+  syncRunId?: string
+  quantity?: number
 }
 
-export async function createSourceRecord(input: SourceRecordInput): Promise<Record<string, unknown>> {
+export async function createSourceRecord(
+  input: SourceRecordInput,
+  token: string = SOURCE_TOKEN,
+): Promise<Record<string, unknown>> {
   const body: Record<string, unknown> = {
     source_system: input.sourceSystem,
     source_record_id: input.sourceRecordId,
@@ -141,13 +155,14 @@ export async function createSourceRecord(input: SourceRecordInput): Promise<Reco
     occurred_at: input.occurredAt,
     unit: input.unit ?? 'cfu_per_25g',
     payload: input.payload,
-    sync_run_id: uniqueRef('SYNC'),
+    sync_run_id: input.syncRunId ?? uniqueRef('SYNC'),
     object_type: 'QUALITY_EVENT',
     dry_run: false,
   }
   if (input.objectId !== undefined) body.object_id = input.objectId
+  if (input.quantity !== undefined) body.quantity = input.quantity
 
-  const result = await call('POST', '/api/v1/source-records', { token: SOURCE_TOKEN, body })
+  const result = await call('POST', '/api/v1/source-records', { token, body })
   return must(result, 201, `create source record ${input.sourceRecordId}`)
 }
 
@@ -167,13 +182,14 @@ export interface EventFromSourceInput {
   description: string
   severity?: 'CRITICAL' | 'MAJOR' | 'MINOR'
   ruleId?: string
+  token?: string
 }
 
 export async function createEventFromSource(
   input: EventFromSourceInput,
 ): Promise<Record<string, unknown>> {
   const result = await call('POST', '/api/v1/events/from-source', {
-    token: SOURCE_TOKEN,
+    token: input.token ?? SOURCE_TOKEN,
     body: {
       source_record_id: input.sourceRecordId,
       rule_id: input.ruleId ?? 'RULE_INSPECTION_ABNORMAL',
@@ -216,6 +232,17 @@ export async function createAgentDraft(input: AgentDraftInput): Promise<Record<s
       },
       citations: input.citations,
       source_refs: [],
+      ai_generation: {
+        model: 'qms-drafter-2026-11',
+        prompt_version: 'draft-v3',
+        input: '冷链温度曲线 2026-11-01 至 2026-11-03',
+        rag_slices: [
+          {
+            source: 'controlled_document:batch cold chain clause 4.2',
+            text: 'clause 4.2 cold chain limit',
+          },
+        ],
+      },
       dry_run: false,
     },
   })
@@ -235,6 +262,7 @@ export async function findEffectiveDocument(token: string): Promise<{ id: string
 export interface SourceAckInput {
   actionId: string
   commandId: string
+  targetVersion: string
   status: string
   actualState: string
   evidence: unknown[]
@@ -246,6 +274,7 @@ export async function ackContainment(input: SourceAckInput): Promise<ApiResult> 
     token: SOURCE_TOKEN,
     body: {
       command_id: input.commandId,
+      target_version: input.targetVersion,
       source_system: input.sourceSystem ?? 'WMS',
       status: input.status,
       actual_state: input.actualState,
@@ -285,4 +314,220 @@ export async function listAuditEntries(token: string): Promise<Array<Record<stri
     { token },
   )
   return must(result, 200, 'list audit entries').items
+}
+
+export interface ObjectRecordBody {
+  id: string
+  status: string
+  version: number
+  [key: string]: unknown
+}
+
+export async function createObjectRecord(
+  token: string,
+  objectType: string,
+  payload: Record<string, unknown>,
+): Promise<ObjectRecordBody> {
+  const result = await call<ObjectRecordBody>('POST', `/api/v1/objects/${objectType}/records`, {
+    token,
+    body: { ...payload, dry_run: false },
+  })
+  return must(result, 201, `create ${objectType} record`)
+}
+
+export async function transitionObjectRecord(
+  token: string,
+  objectType: string,
+  recordId: string,
+  body: Record<string, unknown>,
+): Promise<ApiResult> {
+  return call('POST', `/api/v1/objects/${objectType}/records/${recordId}/transition`, {
+    token,
+    body: { ...body, dry_run: false },
+  })
+}
+
+export async function getObjectRecord(
+  token: string,
+  objectType: string,
+  recordId: string,
+): Promise<ObjectRecordBody> {
+  const result = await call<ObjectRecordBody>(
+    'GET',
+    `/api/v1/objects/${objectType}/records/${recordId}`,
+    { token },
+  )
+  return must(result, 200, `get ${objectType} record ${recordId}`)
+}
+
+export interface SyncRunDeclaration {
+  sourceSystem: string
+  syncRunId: string
+  declaredRecordCount: number
+  declaredQuantity: number
+  unit: string
+  windowStart: string
+  windowEnd: string
+  runKind?: 'INCREMENTAL' | 'HISTORICAL_IMPORT'
+  snapshotBoundary?: string
+}
+
+export async function declareSyncRun(
+  input: SyncRunDeclaration,
+  token: string = SOURCE_TOKEN,
+): Promise<ApiResult> {
+  const body: Record<string, unknown> = {
+    source_system: input.sourceSystem,
+    sync_run_id: input.syncRunId,
+    declared_record_count: input.declaredRecordCount,
+    declared_quantity: input.declaredQuantity,
+    unit: input.unit,
+    window_start: input.windowStart,
+    window_end: input.windowEnd,
+    dry_run: false,
+  }
+  if (input.runKind !== undefined) body.run_kind = input.runKind
+  if (input.snapshotBoundary !== undefined) body.snapshot_boundary = input.snapshotBoundary
+
+  return call('POST', '/api/v1/sync-runs', { token, body })
+}
+
+export async function recordSyncExplanation(
+  runId: string,
+  explanation: {
+    dimension: 'RECORD_COUNT' | 'QUANTITY'
+    difference: number
+    reason: string
+    named_owner: string
+  },
+  token: string,
+): Promise<ApiResult> {
+  return call('POST', `/api/v1/sync-runs/${runId}/explanations`, {
+    token,
+    body: { ...explanation, dry_run: false },
+  })
+}
+
+export async function getSyncRun(token: string, runId: string): Promise<ApiResult> {
+  return call('GET', `/api/v1/sync-runs/${runId}`, { token })
+}
+
+export async function listSourceFreshness(
+  token: string,
+): Promise<ApiResult<{ items: Array<Record<string, unknown>> }>> {
+  return call('GET', '/api/v1/source-freshness', { token })
+}
+
+/**
+ * The instant a source system is covered through. A reconciled run moves it
+ * forward, so a run declared after it has to start at or before it.
+ */
+export async function sourceCheckpoint(token: string, system: string): Promise<string | null> {
+  const freshness = must(await listSourceFreshness(token), 200, 'list source freshness')
+  const item = freshness.items.find((entry) => entry.source_system === system)
+  const checkpoint = item?.checkpoint as { covered_through?: string } | null | undefined
+  return checkpoint?.covered_through ?? null
+}
+
+export function shiftHours(iso: string, hours: number): string {
+  return new Date(new Date(iso).getTime() + hours * 3_600_000)
+    .toISOString()
+    .replace('.000Z', 'Z')
+}
+
+export async function setFreshnessPolicy(
+  sourceSystem: string,
+  maxAgeSeconds: number,
+  token: string,
+): Promise<ApiResult> {
+  return call('PUT', `/api/v1/source-freshness/${sourceSystem}`, {
+    token,
+    body: { max_age_seconds: maxAgeSeconds },
+  })
+}
+
+export interface SourceResponsibilityInput {
+  dataset: string
+  masterSystem: string
+  businessOwner: string
+  interfaceOwner: string
+  accessScope: string
+  qualityPurpose: string
+  retentionRequirement: string
+  riskLevel: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
+}
+
+export async function setSourceResponsibility(
+  sourceSystem: string,
+  input: SourceResponsibilityInput,
+  token: string,
+): Promise<ApiResult> {
+  return call('PUT', `/api/v1/source-responsibilities/${sourceSystem}`, {
+    token,
+    body: {
+      dataset: input.dataset,
+      master_system: input.masterSystem,
+      business_owner: input.businessOwner,
+      interface_owner: input.interfaceOwner,
+      access_scope: input.accessScope,
+      quality_purpose: input.qualityPurpose,
+      retention_requirement: input.retentionRequirement,
+      risk_level: input.riskLevel,
+      dry_run: false,
+    },
+  })
+}
+
+export async function listSourceResponsibilities(
+  token: string,
+): Promise<ApiResult<{ items: Array<Record<string, unknown>> }>> {
+  return call('GET', '/api/v1/source-responsibilities', { token })
+}
+
+export interface SourceContractInput {
+  dataset: string
+  riskLevel: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
+  requiredFields: Array<{ path: string; kind: 'TEXT' | 'NUMBER' | 'TIMESTAMP' | 'BOOLEAN' }>
+  mappedFields: string[]
+  denominator: 'DECLARED_RECORDS' | 'INGESTED_RECORDS'
+  minimumCompletenessBps: number
+  maxAgeSeconds?: number | undefined
+  historyFrom?: string | undefined
+  historyTo?: string | undefined
+}
+
+export async function setSourceContract(
+  sourceSystem: string,
+  input: SourceContractInput,
+  token: string,
+): Promise<ApiResult> {
+  const body: Record<string, unknown> = {
+    dataset: input.dataset,
+    risk_level: input.riskLevel,
+    required_fields: input.requiredFields,
+    mapped_fields: input.mappedFields,
+    denominator: input.denominator,
+    minimum_completeness_bps: input.minimumCompletenessBps,
+    dry_run: false,
+  }
+  if (input.maxAgeSeconds !== undefined) body.max_age_seconds = input.maxAgeSeconds
+  if (input.historyFrom !== undefined) body.history_from = input.historyFrom
+  if (input.historyTo !== undefined) body.history_to = input.historyTo
+
+  return call('PUT', `/api/v1/source-contracts/${sourceSystem}`, { token, body })
+}
+
+export async function listSourceContracts(
+  token: string,
+): Promise<ApiResult<{ items: Array<Record<string, unknown>> }>> {
+  return call('GET', '/api/v1/source-contracts', { token })
+}
+
+export async function contractReadiness(
+  sourceSystem: string,
+  token: string,
+  syncRunId?: string,
+): Promise<ApiResult<Record<string, unknown>>> {
+  const query = syncRunId === undefined ? '' : `?sync_run_id=${encodeURIComponent(syncRunId)}`
+  return call('GET', `/api/v1/source-contracts/${sourceSystem}/readiness${query}`, { token })
 }

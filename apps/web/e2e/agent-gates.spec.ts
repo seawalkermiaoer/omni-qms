@@ -77,7 +77,7 @@ test('G1 引用闸门、G3 人工签署闸门与安全审计', async ({ page }) 
   await openEvent(page, title)
 
   await expect(page.getByText('AI 起草', { exact: true })).toBeVisible()
-  await expect(page.getByText('当前身份：HUMAN')).toBeVisible()
+  await expect(page.getByText('当前身份：人员')).toBeVisible()
   await page.getByRole('button', { name: `查看引用 ${document.id}` }).click()
   await expect(page.getByText('杀菌温度不得低于 72℃。')).toBeVisible()
   await expect(page.locator('.audit-trail')).toContainText('SECURITY_AGENT_G3_REJECTED')

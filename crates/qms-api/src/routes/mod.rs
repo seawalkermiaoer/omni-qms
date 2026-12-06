@@ -4,13 +4,27 @@
 //! the final plan. Handlers share one authenticated request context, one
 //! authorization helper and one error envelope.
 
+pub mod acceptance;
+pub mod actors;
+pub mod attachments;
 pub mod audit;
+pub mod contract;
+pub mod contract_manufacturing;
 pub mod delegations;
+pub mod delivery;
 pub mod events;
+pub mod exports;
+pub mod genealogy;
+pub mod interception;
 pub mod objects;
+pub mod outbox;
 pub mod platform;
+pub mod qualification;
 pub mod quality;
+pub mod responsibility;
+pub mod retention;
 pub mod source;
+pub mod sync;
 
 use axum::body::Bytes;
 use axum::extract::FromRequestParts;
@@ -161,6 +175,34 @@ pub async fn authorize_action(
                     .await;
                 }
             }
+
+            // Final plan section 7.1: a person with an open qualification
+            // finding may not approve anything until it is resolved.
+            if qms_kernel::qualification::blocks_approval(action) {
+                let qualification =
+                    qualification::qualification_of(state, ctx.tenant_id(), ctx.actor_id()).await?;
+                if qualification.is_blocked() {
+                    let findings = qualification::findings_json(&qualification);
+                    security_audit(
+                        state,
+                        ctx,
+                        "SECURITY_QUALIFICATION_BLOCKED",
+                        object_type,
+                        object_id,
+                        json!({
+                            "action": action.as_str(),
+                            "findings": findings,
+                        }),
+                    )
+                    .await;
+                    return Err(ApiError::conflict(
+                        "ACTOR_QUALIFICATION_BLOCKED",
+                        "an open qualification finding blocks this person from approving; it must be resolved first",
+                    )
+                    .with_details(json!({ "findings": findings })));
+                }
+            }
+
             Ok(gate)
         }
         Err(denial) => {
@@ -360,6 +402,32 @@ pub fn blocker_json(blocker: &ClosureBlocker) -> Value {
         }
         ClosureBlocker::CapaNotEffective { capa_id } => {
             map.insert("capa_id".to_string(), json!(capa_id));
+        }
+        ClosureBlocker::SourceSyncUnreconciled {
+            source_system,
+            sync_run_id,
+        } => {
+            map.insert("source_system".to_string(), json!(source_system));
+            map.insert("sync_run_id".to_string(), json!(sync_run_id));
+        }
+        ClosureBlocker::SourceNeverSynced { source_system } => {
+            map.insert("source_system".to_string(), json!(source_system));
+        }
+        ClosureBlocker::SourceEvidenceStale {
+            source_system,
+            age_seconds,
+            max_age_seconds,
+        } => {
+            map.insert("source_system".to_string(), json!(source_system));
+            map.insert("age_seconds".to_string(), json!(age_seconds));
+            map.insert("max_age_seconds".to_string(), json!(max_age_seconds));
+        }
+        ClosureBlocker::SourceContractNotReady {
+            source_system,
+            gaps,
+        } => {
+            map.insert("source_system".to_string(), json!(source_system));
+            map.insert("gaps".to_string(), json!(gaps));
         }
         ClosureBlocker::CapaMissing | ClosureBlocker::EffectivenessReviewMissing => {}
     }

@@ -34,6 +34,15 @@ fn draft_body(title: &str) -> Value {
             "quote": "clause 4.2 cold chain limit"
         }],
         "source_refs": [],
+        "ai_generation": {
+            "model": "qms-drafter-2026-11",
+            "prompt_version": "draft-v3",
+            "input": "冷链温度曲线 2026-11-01 至 2026-11-03",
+            "rag_slices": [{
+                "source": "controlled_document:dddd0000-0000-0000-0000-000000000001@1.0",
+                "text": "clause 4.2 cold chain limit"
+            }]
+        },
         "dry_run": false
     })
 }

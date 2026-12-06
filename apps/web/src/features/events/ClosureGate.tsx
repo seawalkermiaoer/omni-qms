@@ -1,3 +1,5 @@
+import { useTranslation } from '@/shared/i18n'
+
 export interface ClosureGateProps {
   blockers: string[]
   actionLabel: string
@@ -6,9 +8,10 @@ export interface ClosureGateProps {
 }
 
 export function ClosureGate({ blockers, actionLabel, disabled, onConfirm }: ClosureGateProps) {
+  const { t } = useTranslation()
   return (
     <section className="closure-gate">
-      <h3>关闭闸门</h3>
+      <h3>{t('events.closure.title')}</h3>
       {blockers.length > 0 ? (
         <ul className="closure-blockers">
           {blockers.map((blocker) => (
@@ -16,7 +19,7 @@ export function ClosureGate({ blockers, actionLabel, disabled, onConfirm }: Clos
           ))}
         </ul>
       ) : (
-        <p>无阻断项</p>
+        <p>{t('events.closure.clear')}</p>
       )}
       <button type="button" disabled={disabled} onClick={onConfirm}>
         {actionLabel}

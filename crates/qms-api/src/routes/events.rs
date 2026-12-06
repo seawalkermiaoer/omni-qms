@@ -18,6 +18,7 @@ use crate::routes::{
     parse_citations, parse_uuid, req_str, security_audit, AuthorizeExt, LimitQuery, ReqCtx,
 };
 use crate::state::AppState;
+use qms_kernel::ai_evidence::{validate_ai_generation, AiGeneration};
 use qms_kernel::canonical::{digest_value, sm3_hex};
 use qms_kernel::capa::CapaState;
 use qms_kernel::citation::{
@@ -30,6 +31,7 @@ use qms_kernel::closure::{
 use qms_kernel::containment::ContainmentState;
 use qms_kernel::fsm::{check_transition, EventState, FsmError, TransitionContext};
 use qms_kernel::gate::Action;
+use qms_kernel::qualification;
 use qms_kernel::rules;
 use qms_kernel::signature::{Signature, SigningMeaning};
 use qms_kernel::traits::validate_trait_payload;
@@ -55,6 +57,61 @@ async fn load_event(
                 "the quality event does not exist",
             )
         })
+}
+
+/// The person a qualification finding is about may never resolve it themselves.
+fn assert_not_self_resolution(row: &sqlx::postgres::PgRow, actor_id: Uuid) -> ApiResult<()> {
+    let rule_id: Option<String> = row.get("rule_id");
+    let subject_actor_id: Option<Uuid> = row.get("subject_actor_id");
+
+    if qualification::is_blocking_rule(rule_id.as_deref().unwrap_or_default())
+        && !qualification::may_resolve(subject_actor_id, actor_id)
+    {
+        return Err(ApiError::forbidden(
+            "QUALIFICATION_SELF_RESOLUTION_FORBIDDEN",
+            "the person a qualification finding is about may never resolve it themselves",
+        ));
+    }
+    Ok(())
+}
+
+/// Resolves the person a qualification finding is about.
+///
+/// The source record names the person through `subject_ref`, which is matched
+/// against a tenant actor by id or email. A reference that names nobody stays an
+/// alarm and blocks nobody: the platform never guesses who a finding is about.
+async fn resolve_subject(
+    tx: &mut Tx,
+    tenant_id: Uuid,
+    payload: &Value,
+) -> ApiResult<(Option<String>, Option<Uuid>)> {
+    let Some(raw) = payload
+        .get("subject_ref")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Ok((None, None));
+    };
+
+    let actor_id = match Uuid::parse_str(raw) {
+        Ok(id) => sqlx::query("SELECT id FROM actors WHERE tenant_id = $1 AND id = $2")
+            .bind(tenant_id)
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .map(|row| row.get::<Uuid, _>("id")),
+        Err(_) => {
+            sqlx::query("SELECT id FROM actors WHERE tenant_id = $1 AND lower(email) = lower($2)")
+                .bind(tenant_id)
+                .bind(raw)
+                .fetch_optional(&mut **tx)
+                .await?
+                .map(|row| row.get::<Uuid, _>("id"))
+        }
+    };
+
+    Ok((Some(raw.to_string()), actor_id))
 }
 
 /// One linked source record version, used for tests, evidence and snapshots.
@@ -142,49 +199,102 @@ async fn linked_evidence(
     Ok(out)
 }
 
+/// A supplier certificate of analysis is not an enterprise test.
+fn is_supplier_coa(payload: &Value) -> bool {
+    payload.get("evidence_kind").and_then(Value::as_str) == Some("SUPPLIER_COA")
+}
+
+fn non_empty_text(payload: &Value, key: &str) -> bool {
+    payload
+        .get(key)
+        .and_then(Value::as_str)
+        .map(|value| !value.trim().is_empty())
+        .unwrap_or(false)
+}
+
+fn observation_status(payload: &Value) -> InspectionStatus {
+    payload
+        .get("status")
+        .and_then(Value::as_str)
+        .and_then(InspectionStatus::parse)
+        .unwrap_or(InspectionStatus::Unreviewed)
+}
+
+/// A retest may only resolve an earlier blocking observation when it names that
+/// observation and carries both a reason and an approval. Otherwise the earlier
+/// failure still stands: a passing retest never covers an initial failure.
+fn resolves_earlier_failure(latest: &LinkedEvidence, blocking: &LinkedEvidence) -> bool {
+    let names_the_failure = latest
+        .payload
+        .get("retest_of")
+        .and_then(Value::as_str)
+        .and_then(|raw| Uuid::parse_str(raw).ok())
+        == Some(blocking.record_id);
+    names_the_failure
+        && non_empty_text(&latest.payload, "retest_reason")
+        && non_empty_text(&latest.payload, "approved_by")
+}
+
 /// The required tests implied by the linked source evidence.
 ///
-/// A retest supersedes an earlier observation of the same test code: the most
-/// recent observation decides the current inspection status.
+/// The initial test, the retest, the retest reason, the approval and the
+/// original file are kept as separate records; a supplier COA never replaces an
+/// enterprise test, and a passing retest never covers an initial failure.
 fn required_tests(evidence: &[LinkedEvidence]) -> Vec<TestRequirement> {
-    let mut chosen: Vec<(String, LinkedEvidence)> = Vec::new();
+    let mut by_code: Vec<(String, Vec<LinkedEvidence>)> = Vec::new();
 
     for item in evidence {
         let Some(test_code) = item.payload.get("test_code").and_then(Value::as_str) else {
             continue;
         };
         let test_code = test_code.to_string();
-        match chosen.iter_mut().find(|(code, _)| *code == test_code) {
-            Some((_, current)) => {
-                if (item.occurred_at, item.ingested_at, item.version)
-                    > (current.occurred_at, current.ingested_at, current.version)
-                {
-                    *current = item.clone();
-                }
-            }
-            None => chosen.push((test_code, item.clone())),
+        match by_code.iter_mut().find(|(code, _)| *code == test_code) {
+            Some((_, observations)) => observations.push(item.clone()),
+            None => by_code.push((test_code, vec![item.clone()])),
         }
     }
 
-    chosen
+    by_code
         .into_iter()
-        .map(|(test_code, item)| {
-            let status = item
-                .payload
-                .get("status")
-                .and_then(Value::as_str)
-                .and_then(InspectionStatus::parse)
-                .unwrap_or(InspectionStatus::Unreviewed);
+        .map(|(test_code, observations)| {
+            let mut enterprise: Vec<&LinkedEvidence> = observations
+                .iter()
+                .filter(|item| !is_supplier_coa(&item.payload))
+                .collect();
+            enterprise.sort_by_key(|item| (item.occurred_at, item.ingested_at, item.version));
+
+            let status = match enterprise.split_last() {
+                // A supplier COA never satisfies a required test.
+                None => InspectionStatus::Missing,
+                Some((latest, earlier)) => {
+                    let latest_status = observation_status(&latest.payload);
+                    let blocking = earlier
+                        .iter()
+                        .rev()
+                        .find(|item| observation_status(&item.payload) != InspectionStatus::Normal);
+                    match blocking {
+                        Some(blocking)
+                            if latest_status == InspectionStatus::Normal
+                                && !resolves_earlier_failure(latest, blocking) =>
+                        {
+                            observation_status(&blocking.payload)
+                        }
+                        _ => latest_status,
+                    }
+                }
+            };
+
+            let sample = observations.last().expect("at least one observation");
             TestRequirement {
                 test_code,
                 status,
-                spec_version: item
+                spec_version: sample
                     .payload
                     .get("spec_version")
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string(),
-                sample_ref: item
+                sample_ref: sample
                     .payload
                     .get("sample_ref")
                     .and_then(Value::as_str)
@@ -247,6 +357,38 @@ async fn capa_summary(
     }))
 }
 
+/// The source systems this event depends on.
+async fn linked_source_systems(
+    tx: &mut Tx,
+    tenant_id: Uuid,
+    event_id: Uuid,
+    source_refs: &Value,
+) -> ApiResult<Vec<String>> {
+    let ids = source_ref_ids(source_refs);
+    let rows = sqlx::query(
+        "SELECT DISTINCT sr.source_system
+           FROM source_records sr
+          WHERE sr.tenant_id = $1
+            AND ( sr.object_id = $2
+               OR EXISTS (SELECT 1 FROM quality_event_source_links l
+                           WHERE l.tenant_id = $1
+                             AND l.event_id = $2
+                             AND l.source_record_id = sr.id)
+               OR sr.id = ANY($3::uuid[]) )
+          ORDER BY sr.source_system ASC",
+    )
+    .bind(tenant_id)
+    .bind(event_id)
+    .bind(&ids)
+    .fetch_all(&mut **tx)
+    .await?;
+
+    Ok(rows
+        .iter()
+        .map(|row| row.get::<String, _>("source_system"))
+        .collect())
+}
+
 /// Runs the kernel closure assessment for one event.
 pub async fn closure_assessment(
     tx: &mut Tx,
@@ -257,6 +399,10 @@ pub async fn closure_assessment(
     let evidence = linked_evidence(tx, tenant_id, event_id, source_refs).await?;
     let containment = containment_summaries(tx, tenant_id, event_id).await?;
     let capa = capa_summary(tx, tenant_id, event_id).await?;
+    let systems = linked_source_systems(tx, tenant_id, event_id, source_refs).await?;
+    let as_of = Utc::now();
+    let source_sync =
+        crate::routes::sync::source_sync_health(tx, tenant_id, &systems, as_of).await?;
 
     let input = ClosureInput {
         tests: required_tests(&evidence),
@@ -275,7 +421,8 @@ pub async fn closure_assessment(
             .as_ref()
             .map(|(_, reviewed)| *reviewed)
             .unwrap_or(false),
-        as_of: Utc::now(),
+        source_sync,
+        as_of,
     };
 
     Ok(assess_closure(&input))
@@ -338,6 +485,8 @@ pub fn event_json(row: &sqlx::postgres::PgRow, closure: &ClosureAssessment) -> V
         "trait_payload": row.get::<Option<Value>, _>("trait_payload"),
         "citations": row.get::<Value, _>("citations"),
         "source_refs": row.get::<Value, _>("source_refs"),
+        "subject_ref": row.get::<Option<String>, _>("subject_ref"),
+        "subject_actor_id": row.get::<Option<Uuid>, _>("subject_actor_id"),
         "closure_assessment": {
             "is_clear": closure.is_clear(),
             "blockers": closure
@@ -388,6 +537,26 @@ fn fsm_error(error: &FsmError) -> ApiError {
 }
 
 // ------------------------------------------------------------------- G1 draft
+
+/// An agent draft is only accepted together with the evidence of the
+/// generation behind it: model version, prompt version, input and the slices
+/// it was given.
+fn parse_ai_generation(payload: &Value) -> ApiResult<AiGeneration> {
+    let raw = field(payload, "ai_generation").ok_or_else(|| {
+        ApiError::unprocessable(
+            "AI_GENERATION_EVIDENCE_REQUIRED",
+            "an agent draft must record the model version, prompt version, input and retrieved slices of its generation",
+        )
+    })?;
+    let generation: AiGeneration = serde_json::from_value(raw.clone()).map_err(|error| {
+        ApiError::validation(format!(
+            "`ai_generation` is not a generation record: {error}"
+        ))
+    })?;
+    validate_ai_generation(&generation)
+        .map_err(|error| ApiError::unprocessable(error.as_str(), error.message()))?;
+    Ok(generation)
+}
 
 /// `POST /api/v1/events/drafts`
 pub async fn create_draft(
@@ -463,6 +632,8 @@ pub async fn create_draft(
     let check = validate_citations(ctx.tenant_id(), &citations, &index, Utc::now())
         .map_err(|error| ApiError::unprocessable(error.code(), error.message()))?;
 
+    let generation = parse_ai_generation(&payload)?;
+
     let closure = closure_assessment(&mut tx, ctx.tenant_id(), event_id, &source_refs).await?;
 
     if is_dry_run {
@@ -521,6 +692,27 @@ pub async fn create_draft(
     .execute(&mut *tx)
     .await?;
 
+    let generation_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO ai_generations
+            (id, tenant_id, event_id, actor_id, actor_kind, model, prompt_version, input, rag_slices)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+    )
+    .bind(generation_id)
+    .bind(ctx.tenant_id())
+    .bind(event_id)
+    .bind(ctx.actor_id())
+    .bind(ctx.actor_kind())
+    .bind(&generation.model)
+    .bind(&generation.prompt_version)
+    .bind(&generation.input)
+    .bind(
+        serde_json::to_value(&generation.rag_slices)
+            .map_err(|error| ApiError::internal(format!("rag slices are not serialisable: {error}")))?,
+    )
+    .execute(&mut *tx)
+    .await?;
+
     append_audit(
         &mut tx,
         AuditParams::new(
@@ -538,6 +730,10 @@ pub async fn create_draft(
                 "citation_count": check.count,
                 "citation_resolved": check.resolved,
                 "citation_note": CITATION_NOT_PROOF_NOTE,
+                "ai_generation_id": generation_id,
+                "model": generation.model,
+                "prompt_version": generation.prompt_version,
+                "rag_slice_count": generation.rag_slices.len(),
             }),
         )
         .object("QUALITY_EVENT", event_id)
@@ -644,6 +840,19 @@ pub async fn create_from_source(
 
     let matched = (rule.evaluate)(&latest_payload);
 
+    if !matched && !is_dry_run {
+        tx.rollback().await.ok();
+        return Err(ApiError::unprocessable(
+            "RULE_NOT_MATCHED",
+            format!("rule {rule_id} does not match the latest version of this source record"),
+        ));
+    }
+
+    // The source record may name the person the fact is about; the event records
+    // it as given. Only the kernel decides whether a finding blocks approvals.
+    let (subject_ref, subject_actor_id) =
+        resolve_subject(&mut tx, ctx.tenant_id(), &latest_payload).await?;
+
     let event_id = Uuid::new_v4();
     let event_no = business_code("QE");
     let source_refs = json!([{
@@ -669,6 +878,8 @@ pub async fn create_from_source(
             "trait_payload": Value::Null,
             "citations": json!([]),
             "source_refs": source_refs,
+            "subject_ref": subject_ref,
+            "subject_actor_id": subject_actor_id,
             "closure_assessment": {
                 "is_clear": closure.is_clear(),
                 "blockers": closure.blockers.iter().map(blocker_json).collect::<Vec<_>>(),
@@ -685,8 +896,9 @@ pub async fn create_from_source(
     sqlx::query(
         "INSERT INTO quality_events
             (id, tenant_id, event_no, title, description, severity, status, origin, site_id,
-             rule_id, citations, source_refs, created_by_actor_id, created_by_kind, version)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,1)",
+             rule_id, citations, source_refs, created_by_actor_id, created_by_kind, version,
+             subject_ref, subject_actor_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,1,$15,$16)",
     )
     .bind(event_id)
     .bind(ctx.tenant_id())
@@ -702,6 +914,8 @@ pub async fn create_from_source(
     .bind(&source_refs)
     .bind(ctx.actor_id())
     .bind(ctx.actor_kind())
+    .bind(&subject_ref)
+    .bind(subject_actor_id)
     .execute(&mut *tx)
     .await?;
 
@@ -733,6 +947,8 @@ pub async fn create_from_source(
                 "source_version": current_version,
                 "severity": severity,
                 "title": title,
+                "subject_ref": subject_ref,
+                "subject_actor_id": subject_actor_id,
             }),
         )
         .object("QUALITY_EVENT", event_id)
@@ -759,7 +975,9 @@ pub async fn create_from_source(
     .await?;
 
     let row = load_event(&mut tx, ctx.tenant_id(), event_id).await?;
-    let rendered = event_json(&row, &closure);
+    let mut rendered = event_json(&row, &closure);
+    rendered["rule_id"] = json!(rule.id);
+    rendered["rule_matched"] = json!(matched);
     tx.commit().await?;
 
     Ok(json_response(StatusCode::CREATED, rendered))
@@ -781,6 +999,52 @@ pub async fn event_detail(
     let rendered = event_json(&row, &closure);
     tx.commit().await?;
     Ok(json_response(StatusCode::OK, rendered))
+}
+
+/// `GET /api/v1/events/{id}/ai-generation`
+///
+/// The evidence an agent generation left behind, read back exactly as stored
+/// so an audit can replay what was actually used. Nothing here runs a model
+/// again.
+pub async fn event_ai_generation(
+    State(state): State<AppState>,
+    ctx: ReqCtx,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    let event_id = parse_uuid(&id, "id")?;
+    let mut tx = begin_tenant(state.pool(), ctx.tenant_id()).await?;
+    let row = sqlx::query(
+        "SELECT id, event_id, actor_id, actor_kind, model, prompt_version, input, rag_slices,
+                created_at
+           FROM ai_generations
+          WHERE tenant_id = $1 AND event_id = $2",
+    )
+    .bind(ctx.tenant_id())
+    .bind(event_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| {
+        ApiError::not_found(
+            "AI_GENERATION_NOT_FOUND",
+            "this quality event has no recorded agent generation",
+        )
+    })?;
+    tx.commit().await?;
+
+    Ok(json_response(
+        StatusCode::OK,
+        json!({
+            "id": row.get::<Uuid, _>("id"),
+            "event_id": row.get::<Uuid, _>("event_id"),
+            "actor_id": row.get::<Uuid, _>("actor_id"),
+            "actor_kind": row.get::<String, _>("actor_kind"),
+            "model": row.get::<String, _>("model"),
+            "prompt_version": row.get::<String, _>("prompt_version"),
+            "input": row.get::<String, _>("input"),
+            "rag_slices": row.get::<Value, _>("rag_slices"),
+            "created_at": row.get::<DateTime<Utc>, _>("created_at"),
+        }),
+    ))
 }
 
 /// `GET /api/v1/events?limit=N`
@@ -898,6 +1162,17 @@ pub async fn revise_event(
 
     let mut tx = begin_tenant(state.pool(), ctx.tenant_id()).await?;
     let row = load_event(&mut tx, ctx.tenant_id(), event_id).await?;
+
+    let current_rule: Option<String> = row.get("rule_id");
+    if changes.contains_key("rule_id")
+        && qualification::is_blocking_rule(current_rule.as_deref().unwrap_or_default())
+    {
+        tx.rollback().await.ok();
+        return Err(ApiError::conflict(
+            "QUALIFICATION_RULE_IMMUTABLE",
+            "the rule of a qualification finding may never be rewritten; the block would silently disappear",
+        ));
+    }
 
     let current_version = row.get::<i32, _>("version") as i64;
     if current_version != expected_version {
@@ -1105,6 +1380,22 @@ pub async fn transition_event(
     })?;
     let source_refs: Value = row.get("source_refs");
 
+    if matches!(to_state, EventState::Closed | EventState::Cancelled) {
+        if let Err(error) = assert_not_self_resolution(&row, ctx.actor_id()) {
+            tx.rollback().await.ok();
+            security_audit(
+                &state,
+                &ctx,
+                "SECURITY_QUALIFICATION_SELF_RESOLUTION",
+                Some("QUALITY_EVENT"),
+                Some(event_id),
+                json!({"to_state": to_state.as_str()}),
+            )
+            .await;
+            return Err(error);
+        }
+    }
+
     let closure = closure_assessment(&mut tx, ctx.tenant_id(), event_id, &source_refs).await?;
     let context = transition_context(
         &mut tx,
@@ -1250,6 +1541,22 @@ pub async fn esign_event(
     let evidence = linked_evidence(&mut tx, ctx.tenant_id(), event_id, &source_refs).await?;
 
     if let Some(target) = to_state {
+        if matches!(target, EventState::Closed | EventState::Cancelled) {
+            if let Err(error) = assert_not_self_resolution(&row, ctx.actor_id()) {
+                tx.rollback().await.ok();
+                security_audit(
+                    &state,
+                    &ctx,
+                    "SECURITY_QUALIFICATION_SELF_RESOLUTION",
+                    Some("QUALITY_EVENT"),
+                    Some(event_id),
+                    json!({"to_state": target.as_str()}),
+                )
+                .await;
+                return Err(error);
+            }
+        }
+
         if target == EventState::Closed && !closure.is_clear() {
             tx.rollback().await.ok();
             return Err(ApiError::conflict(

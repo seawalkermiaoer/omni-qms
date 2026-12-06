@@ -15,11 +15,27 @@ use qms_kernel::audit::{genesis_hash, AuditRecord};
 /// A tenant-scoped transaction.
 pub type Tx = Transaction<'static, Postgres>;
 
-/// Opens a transaction and pins the RLS tenant context.
+tokio::task_local! {
+    /// The sites the current request may touch. Unset means the whole tenant.
+    pub static ALLOWED_SITES: Vec<String>;
+}
+
+/// The site scope of the current request, if the request pinned one.
+pub fn current_site_scope() -> Option<Vec<String>> {
+    ALLOWED_SITES.try_with(|sites| sites.clone()).ok()
+}
+
+/// Opens a transaction and pins the RLS tenant and site context. Both come from
+/// the authenticated server-side context only.
 pub async fn begin_tenant(pool: &PgPool, tenant_id: Uuid) -> ApiResult<Tx> {
     let mut tx = pool.begin().await?;
     sqlx::query("SELECT set_config('app.tenant_id', $1, true)")
         .bind(tenant_id.to_string())
+        .execute(&mut *tx)
+        .await?;
+    let sites = current_site_scope().unwrap_or_default().join(",");
+    sqlx::query("SELECT set_config('app.allowed_sites', $1, true)")
+        .bind(sites)
         .execute(&mut *tx)
         .await?;
     Ok(tx)

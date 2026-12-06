@@ -313,13 +313,13 @@ pub fn check_transition(
             }
         }
         ("AuditCase", "REPORTED", "CLOSED") => audit_closure(request)?,
-        ("TrainingRecord", "IN_PROGRESS", "QUALIFIED") => {
-            if text(request.payload, "assessment_ref").is_none() {
-                return Err(guard(
-                    "TRAINING_ASSESSMENT_REQUIRED",
-                    "a qualification requires the assessment evidence reference",
-                ));
-            }
+        ("TrainingRecord", "IN_PROGRESS", "QUALIFIED")
+            if text(request.payload, "assessment_ref").is_none() =>
+        {
+            return Err(guard(
+                "TRAINING_ASSESSMENT_REQUIRED",
+                "a qualification requires the assessment evidence reference",
+            ));
         }
         _ => {}
     }

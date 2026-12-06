@@ -12,7 +12,7 @@ import {
   must,
   uniqueRef,
 } from './support/api'
-import { loginAs, openEvent } from './support/ui'
+import { loginAs, openBusinessPage, openEvent } from './support/ui'
 
 test('CAPA 判定无效时重新打开并升级', async ({ page }) => {
   const qa = await loginApi(QA)
@@ -86,11 +86,12 @@ test('召回数量必须平衡，差异必须有具名说明', async ({ page }) 
   const qa = await loginApi(QA)
 
   await loginAs(page)
+  await openBusinessPage(page, '召回管理')
   const scope = uniqueRef('LOT-2026 召回')
   await page.getByLabel('召回范围').fill(scope)
   await page.getByLabel('启动时间').fill(new Date().toISOString())
   await page.getByRole('button', { name: '创建召回' }).click()
-  await expect(page.getByRole('button', { name: `LEVEL_2 · ${scope}` })).toBeVisible()
+  await expect(page.getByRole('button', { name: `二级召回 · ${scope}` })).toBeVisible()
 
   // 不平衡且无具名说明：前端先拦截
   await page.getByLabel('受影响数量').fill('260')

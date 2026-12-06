@@ -6,6 +6,7 @@
 
 use crate::capa::CapaState;
 use crate::containment::ContainmentState;
+use crate::sync::{FreshnessStatus, SourceSyncHealth};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -98,6 +99,8 @@ pub struct ClosureInput {
     pub containment: Vec<ContainmentSummary>,
     pub capa: Option<CapaSummary>,
     pub effectiveness_reviewed: bool,
+    /// The sync health of every source system this event depends on.
+    pub source_sync: Vec<SourceSyncHealth>,
     pub as_of: DateTime<Utc>,
 }
 
@@ -135,6 +138,23 @@ pub enum ClosureBlocker {
         capa_id: Uuid,
     },
     EffectivenessReviewMissing,
+    SourceSyncUnreconciled {
+        source_system: String,
+        sync_run_id: String,
+    },
+    SourceNeverSynced {
+        source_system: String,
+    },
+    SourceEvidenceStale {
+        source_system: String,
+        age_seconds: i64,
+        max_age_seconds: i64,
+    },
+    /// A high risk dataset does not meet the contract it was agreed against.
+    SourceContractNotReady {
+        source_system: String,
+        gaps: Vec<String>,
+    },
 }
 
 impl ClosureBlocker {
@@ -154,6 +174,10 @@ impl ClosureBlocker {
             ClosureBlocker::CapaMissing => "CAPA_MISSING",
             ClosureBlocker::CapaNotEffective { .. } => "CAPA_NOT_EFFECTIVE",
             ClosureBlocker::EffectivenessReviewMissing => "EFFECTIVENESS_REVIEW_MISSING",
+            ClosureBlocker::SourceSyncUnreconciled { .. } => "SOURCE_SYNC_UNRECONCILED",
+            ClosureBlocker::SourceNeverSynced { .. } => "SOURCE_NEVER_SYNCED",
+            ClosureBlocker::SourceEvidenceStale { .. } => "SOURCE_EVIDENCE_STALE",
+            ClosureBlocker::SourceContractNotReady { .. } => "SOURCE_CONTRACT_NOT_READY",
         }
     }
 
@@ -188,6 +212,29 @@ impl ClosureBlocker {
             ClosureBlocker::EffectivenessReviewMissing => {
                 "the CAPA effectiveness review has not been recorded".to_string()
             }
+            ClosureBlocker::SourceSyncUnreconciled {
+                source_system,
+                sync_run_id,
+            } => format!(
+                "sync run {sync_run_id} of {source_system} is not reconciled, so its records may be incomplete"
+            ),
+            ClosureBlocker::SourceNeverSynced { source_system } => {
+                format!("{source_system} has never delivered a record to this platform")
+            }
+            ClosureBlocker::SourceEvidenceStale {
+                source_system,
+                age_seconds,
+                max_age_seconds,
+            } => format!(
+                "the newest record of {source_system} is {age_seconds}s old and exceeds the {max_age_seconds}s limit"
+            ),
+            ClosureBlocker::SourceContractNotReady {
+                source_system,
+                gaps,
+            } => format!(
+                "{source_system} does not meet its agreed data contract: {}",
+                gaps.join(", ")
+            ),
         }
     }
 }
@@ -270,6 +317,45 @@ pub fn assess_closure(input: &ClosureInput) -> ClosureAssessment {
 
     if !input.effectiveness_reviewed {
         blockers.push(ClosureBlocker::EffectivenessReviewMissing);
+    }
+
+    // A high risk decision may not rest on a feed that is unreconciled, stale
+    // or has never delivered anything: the platform would be certifying facts
+    // it cannot show it holds.
+    for health in &input.source_sync {
+        for sync_run_id in &health.unreconciled_runs {
+            blockers.push(ClosureBlocker::SourceSyncUnreconciled {
+                source_system: health.source_system.clone(),
+                sync_run_id: sync_run_id.clone(),
+            });
+        }
+        match health.freshness {
+            FreshnessStatus::Fresh => {}
+            FreshnessStatus::Never => blockers.push(ClosureBlocker::SourceNeverSynced {
+                source_system: health.source_system.clone(),
+            }),
+            FreshnessStatus::Stale {
+                age_seconds,
+                max_age_seconds,
+            } => blockers.push(ClosureBlocker::SourceEvidenceStale {
+                source_system: health.source_system.clone(),
+                age_seconds,
+                max_age_seconds,
+            }),
+        }
+
+        // A high risk dataset that does not meet its agreed contract cannot
+        // support a decision: the platform would be certifying facts it cannot
+        // show it holds. A lower risk dataset is escalated to its owners
+        // instead of blocking every judgment that touches it.
+        if !health.contract_gaps.is_empty()
+            && health.contract_risk.is_some_and(|risk| risk.is_high_risk())
+        {
+            blockers.push(ClosureBlocker::SourceContractNotReady {
+                source_system: health.source_system.clone(),
+                gaps: health.contract_gaps.clone(),
+            });
+        }
     }
 
     ClosureAssessment { blockers }

@@ -6,8 +6,8 @@ export default defineConfig({
   resolve: { alias: { '@': new URL('./src', import.meta.url).pathname } },
   server: {
     proxy: {
-      '/api': 'http://127.0.0.1:8080',
-      '/health': 'http://127.0.0.1:8080',
+      '/api': process.env.E2E_API_BASE_URL ?? 'http://127.0.0.1:8080',
+      '/health': process.env.E2E_API_BASE_URL ?? 'http://127.0.0.1:8080',
     },
   },
   test: {

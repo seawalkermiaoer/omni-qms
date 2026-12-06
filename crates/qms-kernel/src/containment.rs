@@ -109,6 +109,7 @@ pub enum ContainmentError {
     VerifiedRequiresHeldState,
     VerifiedRequiresEvidence,
     AlreadyVerified,
+    FallbackRequiresReason,
     UnknownStateTransition,
 }
 
@@ -122,6 +123,7 @@ impl ContainmentError {
             }
             ContainmentError::VerifiedRequiresEvidence => "CONTAINMENT_VERIFIED_REQUIRES_EVIDENCE",
             ContainmentError::AlreadyVerified => "CONTAINMENT_ALREADY_VERIFIED",
+            ContainmentError::FallbackRequiresReason => "CONTAINMENT_FALLBACK_REQUIRES_REASON",
             ContainmentError::UnknownStateTransition => "CONTAINMENT_UNKNOWN_STATE_TRANSITION",
         }
     }
@@ -142,6 +144,9 @@ impl ContainmentError {
             }
             ContainmentError::AlreadyVerified => {
                 "a verified containment action cannot be downgraded".to_string()
+            }
+            ContainmentError::FallbackRequiresReason => {
+                "an on-site fallback requires a reason".to_string()
             }
             ContainmentError::UnknownStateTransition => {
                 "the receipt does not describe a known state transition".to_string()
@@ -219,6 +224,40 @@ pub fn apply_source_ack(
                 Ok(ContainmentState::Verified)
             }
         }
+    }
+}
+
+/// An authorized human attesting the actual on-site state, used when the source
+/// system cannot be reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManualFallback {
+    pub actual_state: ActualState,
+    pub reason: String,
+    pub evidence: Vec<EvidenceRef>,
+    pub performed_at: DateTime<Utc>,
+}
+
+/// Applies an on-site fallback to the current containment state.
+///
+/// A fallback is not a source receipt: it never fabricates one, it needs a
+/// reason and evidence, and it never downgrades a verified hold.
+pub fn apply_manual_fallback(
+    current: ContainmentState,
+    fallback: &ManualFallback,
+) -> Result<ContainmentState, ContainmentError> {
+    if current == ContainmentState::Verified {
+        return Err(ContainmentError::AlreadyVerified);
+    }
+    if fallback.reason.trim().is_empty() {
+        return Err(ContainmentError::FallbackRequiresReason);
+    }
+    if fallback.evidence.is_empty() {
+        return Err(ContainmentError::VerifiedRequiresEvidence);
+    }
+    match fallback.actual_state {
+        ActualState::Held => Ok(ContainmentState::Verified),
+        ActualState::NotHeld => Ok(ContainmentState::Failed),
+        ActualState::Unknown => Ok(ContainmentState::Acknowledged),
     }
 }
 

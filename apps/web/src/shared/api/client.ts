@@ -75,7 +75,7 @@ export function createApiClient({ baseUrl, getToken, fetchImpl = fetch }: ApiCli
 
     if (!options.schema) throw new Error('成功响应必须提供 Zod 契约')
     const parsed = options.schema.safeParse(data)
-    if (!parsed.success) throw new Error('API 响应不符合契约')
+    if (!parsed.success) throw new Error('errors.contract')
     return parsed.data
   }
 

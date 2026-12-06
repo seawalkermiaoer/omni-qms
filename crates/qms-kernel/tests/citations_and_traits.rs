@@ -333,22 +333,17 @@ fn every_contract_declares_states_transitions_and_a_schema() {
 
 #[test]
 fn workflow_status_distinguishes_implemented_from_registered_only() {
-    let event = contract("QualityEvent").expect("QualityEvent");
-    assert_eq!(event.workflow_status, WorkflowStatus::Implemented);
+    assert_eq!(WorkflowStatus::Implemented.as_str(), "IMPLEMENTED");
+    assert_eq!(WorkflowStatus::RegisteredOnly.as_str(), "REGISTERED_ONLY");
 
-    let change = contract("ChangeControl").expect("ChangeControl");
-    assert_eq!(change.workflow_status, WorkflowStatus::RegisteredOnly);
-
-    let implemented: Vec<&str> = registry()
-        .iter()
-        .filter(|c| c.workflow_status == WorkflowStatus::Implemented)
-        .map(|c| c.name)
-        .collect();
-    assert!(implemented.contains(&"QualityEvent"));
-    assert!(implemented.contains(&"ContainmentAction"));
-    assert!(implemented.contains(&"ProblemSolving"));
-    assert!(implemented.contains(&"RecallCase"));
-    assert!(!implemented.contains(&"ChangeControl"));
+    for c in registry() {
+        assert_eq!(
+            c.workflow_status,
+            WorkflowStatus::Implemented,
+            "{} must have an enforced workflow",
+            c.name
+        );
+    }
 }
 
 #[test]

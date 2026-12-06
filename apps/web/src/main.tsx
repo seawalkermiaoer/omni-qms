@@ -4,6 +4,7 @@ import { App } from '@/App'
 import { createApiClient } from '@/shared/api/client'
 import { createQmsApi } from '@/shared/api/qms'
 import { createQmsDataApi } from '@/shared/api/qmsData'
+import { createObjectsApi } from '@/shared/api/objects'
 import { TOKEN_STORAGE_KEY } from '@/shared/auth/session'
 import '@/styles.css'
 
@@ -19,6 +20,11 @@ if (container === null) throw new Error('缺少 #root 挂载节点')
 
 createRoot(container).render(
   <StrictMode>
-    <App api={createQmsApi(client)} dataApi={createQmsDataApi(client)} storage={storage} />
+    <App
+      api={createQmsApi(client)}
+      dataApi={createQmsDataApi(client)}
+      objectsApi={createObjectsApi(client)}
+      storage={storage}
+    />
   </StrictMode>,
 )

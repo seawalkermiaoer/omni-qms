@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from 'react'
 import { z } from 'zod'
+import { useTranslation } from '@/shared/i18n'
 
 const loginSchema = z.object({
-  email: z.string().email('请输入有效邮箱'),
-  password: z.string().min(8, '密码至少 8 位'),
+  email: z.string().email('auth.emailInvalid'),
+  password: z.string().min(8, 'auth.passwordShort'),
 })
 
 export interface LoginCredentials {
@@ -16,11 +17,13 @@ export interface LoginFormProps {
 }
 
 export function LoginForm({ onSubmit }: LoginFormProps) {
+  const { t } = useTranslation()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [errors, setErrors] = useState<Partial<Record<keyof LoginCredentials, string>>>({})
+  const [pending, setPending] = useState(false)
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const parsed = loginSchema.safeParse({ email, password })
     if (!parsed.success) {
@@ -32,38 +35,32 @@ export function LoginForm({ onSubmit }: LoginFormProps) {
       setErrors(nextErrors)
       return
     }
-
     setErrors({})
-    void onSubmit(parsed.data)
+    setPending(true)
+    try {
+      await onSubmit(parsed.data)
+    } finally {
+      setPending(false)
+    }
   }
 
   return (
     <form className="login-form" onSubmit={handleSubmit} noValidate>
       <div>
-        <label htmlFor="login-email">邮箱</label>
-        <input
-          id="login-email"
-          type="email"
-          autoComplete="username"
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
-          aria-invalid={Boolean(errors.email)}
-        />
-        {errors.email && <p role="alert">{errors.email}</p>}
+        <label htmlFor="login-email">{t('auth.email')}</label>
+        <input id="login-email" type="email" autoComplete="username" value={email}
+          onChange={(event) => setEmail(event.target.value)} aria-invalid={Boolean(errors.email)}
+          aria-describedby={errors.email ? 'email-error' : undefined} />
+        {errors.email && <p id="email-error" role="alert">{t(errors.email)}</p>}
       </div>
       <div>
-        <label htmlFor="login-password">密码</label>
-        <input
-          id="login-password"
-          type="password"
-          autoComplete="current-password"
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          aria-invalid={Boolean(errors.password)}
-        />
-        {errors.password && <p role="alert">{errors.password}</p>}
+        <label htmlFor="login-password">{t('auth.password')}</label>
+        <input id="login-password" type="password" autoComplete="current-password" value={password}
+          onChange={(event) => setPassword(event.target.value)} aria-invalid={Boolean(errors.password)}
+          aria-describedby={errors.password ? 'password-error' : undefined} />
+        {errors.password && <p id="password-error" role="alert">{t(errors.password)}</p>}
       </div>
-      <button type="submit">登录质量工作台</button>
+      <button type="submit" disabled={pending} aria-busy={pending}>{t('auth.submit')}</button>
     </form>
   )
 }

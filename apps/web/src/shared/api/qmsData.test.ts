@@ -250,6 +250,8 @@ describe('QMS 数据适配层', () => {
       commandId: 'CMD-1',
       sourceSystem: 'WMS',
       actualState: null,
+      verificationKind: null,
+      escalation: null,
       evidence: ['SOURCE_RECORD_VERSION · src-2 · v1'],
       verifiedAt: null,
     })
@@ -277,6 +279,9 @@ describe('QMS 数据适配层', () => {
       holdReason: 'MICROBIOLOGICAL',
       targetSourceSystem: 'WMS',
       targetRef: 'LOT-2026-0001',
+      targetVersion: '1',
+      authorizationKind: 'HUMAN_DECISION',
+      authorizationReference: 'QA-DECISION-0001',
       quantity: 100,
       unit: 'kg',
       deadlineAt: '2027-01-01T00:00:00Z',
@@ -291,6 +296,8 @@ describe('QMS 数据适配层', () => {
       hold_reason: 'MICROBIOLOGICAL',
       target_source_system: 'WMS',
       target_ref: 'LOT-2026-0001',
+      target_version: '1',
+      authorization_basis: { kind: 'HUMAN_DECISION', reference: 'QA-DECISION-0001' },
       quantity: 100,
       unit: 'kg',
       deadline_at: '2027-01-01T00:00:00Z',
@@ -304,6 +311,8 @@ describe('QMS 数据适配层', () => {
       commandId: 'CMD-9',
       sourceSystem: 'WMS',
       actualState: null,
+      verificationKind: null,
+      escalation: null,
       evidence: [],
       verifiedAt: null,
     })
@@ -650,6 +659,24 @@ describe('QMS 数据适配层', () => {
           { id: 'RLS', result: 'FAIL' },
         ],
         disclaimer: 'Auto-OQ 是测试证据，不是认证结论',
+        golden_loop: [
+          {
+            step: 'A',
+            name: '引用拒收 citation rejection',
+            self_test: '无引用即拒收',
+            result: 'PASS',
+            measurements: { ai_drafted_events: 2, uncited_ai_drafts: 0 },
+          },
+          {
+            step: 'D',
+            name: '人签事务 human signature transaction',
+            self_test: '签署仅限人工',
+            result: 'FAIL',
+            measurements: { non_human_signatures: 1 },
+          },
+        ],
+        golden_loop_note: '技术黄金闭环不替代第五道真实数据验收门。',
+        substitutes_for_customer_acceptance: false,
       },
     })
 
@@ -660,5 +687,232 @@ describe('QMS 数据适配层', () => {
       { id: 'G3_BLOCK', title: 'G3 拦截', status: 'PASSED', detail: '403' },
       { id: 'RLS', title: 'RLS', status: 'FAILED', detail: '' },
     ])
+    expect(report.goldenLoop).toEqual([
+      {
+        step: 'A',
+        name: '引用拒收 citation rejection',
+        selfTest: '无引用即拒收',
+        status: 'PASSED',
+        measurements: { ai_drafted_events: 2, uncited_ai_drafts: 0 },
+      },
+      {
+        step: 'D',
+        name: '人签事务 human signature transaction',
+        selfTest: '签署仅限人工',
+        status: 'FAILED',
+        measurements: { non_human_signatures: 1 },
+      },
+    ])
+    expect(report.goldenLoopNote).toBe('技术黄金闭环不替代第五道真实数据验收门。')
+    expect(report.substitutesForCustomerAcceptance).toBe(false)
+  })
+
+  it('未送达指令映射出目标、尝试次数与持久化检查点', async () => {
+    const { api, requests } = harness({
+      '/api/v1/outbox': {
+        items: [
+          {
+            id: 'outbox-1',
+            status: 'DEAD_LETTER',
+            attempts: 5,
+            max_attempts: 5,
+            cloudevent: {
+              type: 'qms.containment.command_issued',
+              data: {
+                command_id: 'CMD-1',
+                target_source_system: 'WMS',
+                target_ref: 'LOT-2026-0001',
+              },
+            },
+            created_at: '2026-12-05T00:00:00Z',
+            published_at: null,
+            last_error: 'HTTP 503',
+            dead_lettered_at: '2026-12-05T00:10:00Z',
+            claimed_by: null,
+            claim_expires_at: null,
+            next_attempt_at: null,
+          },
+        ],
+      },
+    })
+
+    const messages = await api.listOutboxMessages()
+
+    expect(requests[0]?.url).toContain('/api/v1/outbox')
+    expect(messages).toEqual([
+      {
+        id: 'outbox-1',
+        status: 'DEAD_LETTER',
+        attempts: 5,
+        maxAttempts: 5,
+        commandId: 'CMD-1',
+        targetSystem: 'WMS',
+        targetRef: 'LOT-2026-0001',
+        lastError: 'HTTP 503',
+        claimedBy: null,
+        claimExpiresAt: null,
+        nextAttemptAt: null,
+        deadLetteredAt: '2026-12-05T00:10:00Z',
+        publishedAt: null,
+        createdAt: '2026-12-05T00:00:00Z',
+      },
+    ])
+  })
+
+  it('平台通知没有指令载荷时目标字段为空而不是解析失败', async () => {
+    const { api } = harness({
+      '/api/v1/outbox': {
+        items: [
+          {
+            id: 'outbox-2',
+            status: 'PENDING',
+            attempts: 0,
+            max_attempts: 5,
+            cloudevent: { type: 'qms.platform.notification' },
+          },
+        ],
+      },
+    })
+
+    const messages = await api.listOutboxMessages()
+
+    expect(messages[0]?.commandId).toBeNull()
+    expect(messages[0]?.targetSystem).toBeNull()
+    expect(messages[0]?.targetRef).toBeNull()
+    expect(messages[0]?.lastError).toBeNull()
+    expect(messages[0]?.createdAt).toBeNull()
+  })
+
+  it('人工重放提交原因与幂等键并映射恢复后的预算', async () => {
+    const { api, requests } = harness({
+      'POST /api/v1/outbox/outbox-1/replay': {
+        id: 'outbox-1',
+        status: 'PENDING',
+        attempts: 0,
+        max_attempts: 5,
+        cloudevent: {
+          data: { command_id: 'CMD-1', target_source_system: 'WMS', target_ref: 'LOT-2026-0001' },
+        },
+        created_at: '2026-12-05T00:00:00Z',
+        published_at: null,
+        last_error: null,
+        dead_lettered_at: null,
+        claimed_by: null,
+        claim_expires_at: null,
+        next_attempt_at: null,
+      },
+    })
+
+    const message = await api.replayOutboxMessage({
+      outboxId: 'outbox-1',
+      reason: '源系统恢复，人工重放',
+    })
+
+    expect(requests[0]?.method).toBe('POST')
+    expect(requests[0]?.url).toBe('/api/v1/outbox/outbox-1/replay')
+    expect(requests[0]?.headers['idempotency-key']).toBeTruthy()
+    expect(requests[0]?.body).toEqual({ reason: '源系统恢复，人工重放', dry_run: false })
+    expect(message.status).toBe('PENDING')
+    expect(message.attempts).toBe(0)
+    expect(message.lastError).toBeNull()
+  })
+
+  it('源系统新鲜度映射出最后成功同步时间、未对账运行与升级对象', async () => {
+    const { api, requests } = harness({
+      '/api/v1/source-freshness': {
+        items: [
+          {
+            source_system: 'LIMS',
+            status: 'STALE',
+            last_ingested_at: '2026-12-01T08:00:00Z',
+            max_age_seconds: 60,
+            age_seconds: 120,
+            declared_run_count: 2,
+            unreconciled_runs: ['SYNC-2026-0001'],
+            freshness_limit_agreed: false,
+            responsibility: {
+              source_system: 'LIMS',
+              dataset: 'microbiological inspection results',
+              master_system: 'LIMS',
+              business_owner: 'qa-lims-owner@example.test',
+              interface_owner: 'lims-data-owner@example.test',
+              access_scope: 'read inspection results for SITE-A',
+              quality_purpose: 'release decisions and CAPA evidence',
+              retention_requirement: 'keep 3 years after the batch shelf life',
+              risk_level: 'HIGH',
+            },
+            escalation: {
+              source_system: 'LIMS',
+              risk_level: 'HIGH',
+              business_owner: 'qa-lims-owner@example.test',
+              interface_owner: 'lims-data-owner@example.test',
+              reasons: [
+                { reason: 'UNRECONCILED_RUN', sync_run_id: 'SYNC-2026-0001' },
+                { reason: 'EVIDENCE_STALE', age_seconds: 120, max_age_seconds: 60 },
+              ],
+            },
+          },
+          {
+            source_system: 'MES',
+            status: 'NEVER',
+            last_ingested_at: null,
+            max_age_seconds: 86400,
+          },
+        ],
+      },
+    })
+
+    const items = await api.listSourceFreshness()
+
+    expect(requests[0]?.url).toBe('/api/v1/source-freshness')
+    expect(items[0]).toEqual({
+      sourceSystem: 'LIMS',
+      status: 'STALE',
+      lastIngestedAt: '2026-12-01T08:00:00Z',
+      maxAgeSeconds: 60,
+      ageSeconds: 120,
+      declaredRunCount: 2,
+      unreconciledRuns: ['SYNC-2026-0001'],
+      freshnessLimitAgreed: false,
+      responsibility: {
+        sourceSystem: 'LIMS',
+        dataset: 'microbiological inspection results',
+        masterSystem: 'LIMS',
+        businessOwner: 'qa-lims-owner@example.test',
+        interfaceOwner: 'lims-data-owner@example.test',
+        accessScope: 'read inspection results for SITE-A',
+        qualityPurpose: 'release decisions and CAPA evidence',
+        retentionRequirement: 'keep 3 years after the batch shelf life',
+        riskLevel: 'HIGH',
+      },
+      escalation: {
+        sourceSystem: 'LIMS',
+        riskLevel: 'HIGH',
+        businessOwner: 'qa-lims-owner@example.test',
+        interfaceOwner: 'lims-data-owner@example.test',
+        reasons: [
+          {
+            reason: 'UNRECONCILED_RUN',
+            syncRunId: 'SYNC-2026-0001',
+            ageSeconds: null,
+            maxAgeSeconds: null,
+            gaps: [],
+          },
+          { reason: 'EVIDENCE_STALE', syncRunId: null, ageSeconds: 120, maxAgeSeconds: 60, gaps: [] },
+        ],
+      },
+    })
+    expect(items[1]).toEqual({
+      sourceSystem: 'MES',
+      status: 'NEVER',
+      lastIngestedAt: null,
+      maxAgeSeconds: 86400,
+      ageSeconds: null,
+      declaredRunCount: 0,
+      unreconciledRuns: [],
+      freshnessLimitAgreed: false,
+      responsibility: null,
+      escalation: null,
+    })
   })
 })

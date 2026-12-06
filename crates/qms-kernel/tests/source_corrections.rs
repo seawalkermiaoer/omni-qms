@@ -24,11 +24,12 @@ fn base_fact() -> SourceFact {
     SourceFact {
         source_system: "LIMS".to_string(),
         source_record_id: "LIMS-2026-0001".to_string(),
-        source_version: "3".to_string(),
+        source_version: Some("3".to_string()),
         site_id: "SITE-A".to_string(),
         occurred_at: Utc.with_ymd_and_hms(2026, 12, 1, 8, 0, 0).unwrap(),
         ingested_at: Utc.with_ymd_and_hms(2026, 12, 1, 8, 5, 0).unwrap(),
         unit: "cfu_per_25g".to_string(),
+        quantity: Some(480),
         payload,
         payload_hash,
         sync_run_id: "SYNC-2026-12-01-001".to_string(),
@@ -38,6 +39,25 @@ fn base_fact() -> SourceFact {
 #[test]
 fn complete_source_fact_is_accepted() {
     validate_fact(&base_fact()).expect("complete fact");
+}
+
+#[test]
+fn a_negative_business_quantity_is_refused() {
+    let mut fact = base_fact();
+    fact.quantity = Some(-1);
+    let err = validate_fact(&fact).expect_err("negative quantity");
+    assert!(
+        matches!(err, SourceError::NegativeQuantity { .. }),
+        "{err:?}"
+    );
+
+    let mut correction = correction_input();
+    correction.quantity = Some(-1);
+    let err = validate_correction(1, &[], &correction).expect_err("negative quantity");
+    assert!(
+        matches!(err, SourceError::NegativeQuantity { .. }),
+        "{err:?}"
+    );
 }
 
 #[test]
@@ -54,7 +74,7 @@ fn every_mandatory_source_field_is_enforced() {
         match field {
             "source_system" => fact.source_system = String::new(),
             "source_record_id" => fact.source_record_id = String::new(),
-            "source_version" => fact.source_version = String::new(),
+            "source_version" => fact.source_version = Some(String::new()),
             "site_id" => fact.site_id = String::new(),
             "unit" => fact.unit = String::new(),
             "sync_run_id" => fact.sync_run_id = String::new(),
@@ -66,6 +86,22 @@ fn every_mandatory_source_field_is_enforced() {
             "expected MissingField for {field}, got {err:?}"
         );
     }
+}
+
+#[test]
+fn a_versionless_fact_is_accepted_without_inventing_a_version() {
+    let mut fact = base_fact();
+    fact.source_version = None;
+    validate_fact(&fact).expect("the envelope carries no version and invents none");
+}
+
+#[test]
+fn a_versionless_correction_appends_the_platform_version() {
+    let mut correction = correction_input();
+    correction.source_version = None;
+    let outcome = validate_correction(1, &[], &correction).expect("versionless correction");
+    assert_eq!(outcome.append_version, 2);
+    assert_eq!(outcome.superseded_version, 1);
 }
 
 #[test]
@@ -109,9 +145,10 @@ fn correction_input() -> CorrectionInput {
     let payload = json!({"test_code": "MICRO-01", "result": "NORMAL", "value": 3});
     CorrectionInput {
         new_version: 2,
-        source_version: "4".to_string(),
+        source_version: Some("4".to_string()),
         occurred_at: Utc.with_ymd_and_hms(2026, 12, 2, 9, 0, 0).unwrap(),
         unit: "cfu_per_25g".to_string(),
+        quantity: Some(120),
         payload_hash: digest_value(&payload).expect("digest"),
         payload,
         sync_run_id: "SYNC-2026-12-02-001".to_string(),

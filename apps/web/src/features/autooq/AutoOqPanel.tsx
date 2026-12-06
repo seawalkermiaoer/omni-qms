@@ -1,3 +1,4 @@
+import { formatNumber, useTranslation } from '@/shared/i18n'
 import type { AutoOqReport } from '@/shared/types'
 
 export interface AutoOqPanelProps {
@@ -7,34 +8,62 @@ export interface AutoOqPanelProps {
 }
 
 export function AutoOqPanel({ pending, report, onRun }: AutoOqPanelProps) {
+  const { t } = useTranslation()
   const passed = report?.cases.filter((item) => item.status === 'PASSED').length ?? 0
   const failed = report?.cases.filter((item) => item.status === 'FAILED').length ?? 0
+  const goldenPassed = report?.goldenLoop.filter((item) => item.status === 'PASSED').length ?? 0
+  const goldenFailed = report?.goldenLoop.filter((item) => item.status === 'FAILED').length ?? 0
 
   return (
     <section className="auto-oq-panel">
-      <h3>Auto-OQ 验证报告</h3>
+      <h3>{t('autooq.heading')}</h3>
       <button type="button" disabled={pending} onClick={onRun}>
-        运行 Auto-OQ 验证报告
+        {t('autooq.run')}
       </button>
 
       {report === null ? (
-        <p>尚未运行</p>
+        <p>{t('autooq.notRun')}</p>
       ) : (
         <>
-          {failed > 0 && <p role="alert">存在失败用例</p>}
+          <p>{t('autooq.originalText')}</p>
+          {(failed > 0 || goldenFailed > 0) && (
+            <div role="alert">
+              {failed > 0 && <p>{t('autooq.failedCases')}</p>}
+              {goldenFailed > 0 && <p>{t('autooq.failedSteps')}</p>}
+            </div>
+          )}
           <p>
-            <span>通过 {passed}</span>
-            <span>失败 {failed}</span>
+            <span>{t('autooq.passed', { value: formatNumber(passed) })}</span>
+            <span>{t('autooq.failed', { value: formatNumber(failed) })}</span>
           </p>
           <ul className="auto-oq-cases">
             {report.cases.map((item) => (
               <li key={item.id}>
                 <span>{item.title}</span>
-                <span>{item.status}</span>
+                <span>{t(`autooq.status.${item.status}`, { defaultValue: item.status })}</span>
                 <span>{item.detail}</span>
               </li>
             ))}
           </ul>
+
+          {report.goldenLoop.length > 0 && (
+            <>
+              <h4>{t('autooq.goldenLoop')}</h4>
+              <p>{t('autooq.goldenPassed', { passed: formatNumber(goldenPassed), total: formatNumber(report.goldenLoop.length) })}</p>
+              <ul className="auto-oq-golden-loop">
+                {report.goldenLoop.map((step) => (
+                  <li key={step.step}>
+                    <span>{step.step}</span>
+                    <span>{step.name}</span>
+                    <span>{t(`autooq.status.${step.status}`, { defaultValue: step.status })}</span>
+                    <span>{step.selfTest}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="auto-oq-golden-note">{report.goldenLoopNote}</p>
+            </>
+          )}
+
           <p className="auto-oq-disclaimer">{report.disclaimer}</p>
         </>
       )}

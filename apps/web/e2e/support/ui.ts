@@ -9,7 +9,25 @@ export async function loginAs(page: Page, credentials: Credentials = QA): Promis
   await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
 }
 
+/** Use the real business menu on desktop and in the mobile drawer. */
+export async function openBusinessPage(page: Page, name: string | RegExp): Promise<void> {
+  const toggle = page.getByRole('button', { name: /^(菜单|Menu)$/ })
+  if (await toggle.isVisible() && await toggle.getAttribute('aria-expanded') !== 'true') {
+    await toggle.click()
+  }
+  const link = page.getByRole('navigation', { name: /^(业务导航|Business navigation)$/ })
+    .getByRole('link', { name, exact: true })
+  const href = await link.getAttribute('href')
+  await link.click()
+  await expect.poll(() => new URL(page.url()).hash).toBe(href)
+  if (await toggle.isVisible()) await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+}
+
 export async function openEvent(page: Page, title: string): Promise<void> {
+  const route = new URL(page.url()).hash
+  if (route !== '' && route !== '#/' && route !== '#/events') {
+    await openBusinessPage(page, /^(质量事件|Quality events)$/)
+  }
   await page.getByRole('button', { name: title, exact: true }).click()
   await expect(page.getByRole('heading', { name: title, level: 2 })).toBeVisible()
 }

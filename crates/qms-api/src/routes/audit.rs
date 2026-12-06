@@ -17,9 +17,15 @@ use crate::error::{ApiError, ApiResult};
 use crate::routes::{json_response, LimitQuery, ReqCtx};
 use crate::state::AppState;
 use qms_kernel::audit::{genesis_hash, verify_chain, AuditRecord, AUDIT_LIMITATION_NOTE};
+use qms_kernel::canonical::digest_value;
+use qms_kernel::citation::{
+    validate_citations, Citation, CitationError, CitationIndex, RefType, ResolvableRef,
+};
 use qms_kernel::fsm::{check_transition, EventState, TransitionContext};
-use qms_kernel::gate::{Actor, Gate, IdentityKind};
+use qms_kernel::gate::{authorize, Action, Actor, Denial, Gate, IdentityKind};
+use qms_kernel::idempotency::fingerprint;
 use qms_kernel::recall::{check_balance, Explanation, LotAllocation, QuantityCategory};
+use qms_kernel::signature::{Signature, SigningMeaning, SIGNER_KIND_HUMAN};
 
 fn audit_json(row: &sqlx::postgres::PgRow) -> Value {
     json!({
@@ -259,6 +265,20 @@ pub async fn auto_oq(State(state): State<AppState>, ctx: ReqCtx) -> ApiResult<Re
         .iter()
         .filter(|item| item["result"] == "PASS")
         .count();
+    let total = checks.len();
+
+    let golden = golden_loop(
+        &state,
+        &ctx,
+        intact.valid && !detected.valid && detected.broken_at_seq == Some(1),
+        passed,
+        total,
+    )
+    .await?;
+    let golden_passed = golden
+        .iter()
+        .filter(|item| item["result"] == "PASS")
+        .count();
 
     Ok(json_response(
         StatusCode::OK,
@@ -270,8 +290,279 @@ pub async fn auto_oq(State(state): State<AppState>, ctx: ReqCtx) -> ApiResult<Re
             "tenant_id": ctx.tenant_id(),
             "checks": checks,
             "passed": passed,
-            "total": checks.len(),
+            "total": total,
+            "golden_loop": golden,
+            "golden_loop_passed": golden_passed,
+            "golden_loop_total": golden.len(),
+            "golden_loop_note": GOLDEN_LOOP_NOTE,
+            "substitutes_for_customer_acceptance": false,
             "limitation": AUDIT_LIMITATION_NOTE,
         }),
     ))
+}
+
+/// Final plan section 5: the technical golden closed loop may never be
+/// presented as the customer's real-data acceptance.
+pub const GOLDEN_LOOP_NOTE: &str = "The golden loop A-F is technical test evidence only. It does \
+not substitute for the five real-data acceptance gates of plan section 9, which need the \
+customer's own batches, environment, samples, owners and sign-off.";
+
+fn golden_step(
+    step: &str,
+    name: &str,
+    self_test: &str,
+    self_test_passed: bool,
+    measurements: Value,
+    passed: bool,
+) -> Value {
+    json!({
+        "step": step,
+        "name": name,
+        "self_test": self_test,
+        "self_test_passed": self_test_passed,
+        "measurements": measurements,
+        "result": if passed { "PASS" } else { "FAIL" },
+    })
+}
+
+fn probe_actor(tenant: Uuid, kind: IdentityKind, max_gate: Gate) -> Actor {
+    Actor {
+        id: Uuid::nil(),
+        tenant_id: tenant,
+        kind,
+        display_name: "auto-oq-probe".to_string(),
+        roles: Vec::new(),
+        max_gate,
+        allowed_source_systems: Vec::new(),
+    }
+}
+
+/// A: an agent draft is refused without resolvable, applicable citations.
+fn citation_self_test(tenant: Uuid) -> bool {
+    let effective_id = Uuid::new_v4();
+    let superseded_id = Uuid::new_v4();
+    let index = CitationIndex::new(vec![
+        ResolvableRef {
+            ref_type: RefType::ControlledDocument,
+            ref_id: effective_id,
+            version: "1.0".to_string(),
+            applicable: true,
+            applicable_from: None,
+            applicable_until: None,
+            tenant_id: tenant,
+        },
+        ResolvableRef {
+            ref_type: RefType::ControlledDocument,
+            ref_id: superseded_id,
+            version: "0.9".to_string(),
+            applicable: false,
+            applicable_from: None,
+            applicable_until: None,
+            tenant_id: tenant,
+        },
+    ]);
+    let as_of = Utc::now();
+    let cite = |ref_id: Uuid, version: &str| Citation {
+        ref_type: RefType::ControlledDocument,
+        ref_id,
+        version: version.to_string(),
+        quote: None,
+    };
+
+    matches!(
+        validate_citations(tenant, &[], &index, as_of),
+        Err(CitationError::NoCitations)
+    ) && matches!(
+        validate_citations(tenant, &[cite(Uuid::new_v4(), "1.0")], &index, as_of),
+        Err(CitationError::NotFound { .. })
+    ) && matches!(
+        validate_citations(tenant, &[cite(superseded_id, "0.9")], &index, as_of),
+        Err(CitationError::VersionNotApplicable { .. })
+    ) && validate_citations(tenant, &[cite(effective_id, "1.0")], &index, as_of).is_ok()
+}
+
+/// B: the fingerprint binds method, path and body bytes.
+fn idempotency_self_test() -> bool {
+    let first = fingerprint("POST", "/api/v1/source-records", br#"{"a":1}"#);
+    let replay = fingerprint("POST", "/api/v1/source-records", br#"{"a":1}"#);
+    let other_body = fingerprint("POST", "/api/v1/source-records", br#"{"a":2}"#);
+    let other_path = fingerprint("POST", "/api/v1/events", br#"{"a":1}"#);
+    first == replay && first != other_body && first != other_path && first.len() == 64
+}
+
+/// C: an agent may never sign, and a G2 human may not sign either.
+fn g3_self_test(tenant: Uuid) -> bool {
+    let agent = authorize(
+        &probe_actor(tenant, IdentityKind::Agent, Gate::G1),
+        Action::Sign,
+    );
+    let human_g2 = authorize(
+        &probe_actor(tenant, IdentityKind::Human, Gate::G2),
+        Action::Sign,
+    );
+    let human_g3 = authorize(
+        &probe_actor(tenant, IdentityKind::Human, Gate::G3),
+        Action::Sign,
+    );
+
+    matches!(agent, Err(Denial::AgentHighRiskRejected { .. }))
+        && matches!(human_g2, Err(Denial::InsufficientGate { .. }))
+        && human_g3 == Ok(Gate::G3)
+        && agent
+            .as_ref()
+            .err()
+            .is_some_and(Denial::requires_security_audit)
+}
+
+/// D: a signature is human only and binds the digest of the record version.
+fn signature_self_test() -> Result<bool, ApiError> {
+    let first = digest_value(&json!({"version": 1, "status": "OPEN"}))
+        .map_err(|error| ApiError::internal(format!("digest probe: {error}")))?;
+    let second = digest_value(&json!({"version": 2, "status": "OPEN"}))
+        .map_err(|error| ApiError::internal(format!("digest probe: {error}")))?;
+    let signature = Signature::human(Uuid::nil(), SigningMeaning::Approval, 2, second.clone());
+    Ok(signature.signer_kind == SIGNER_KIND_HUMAN
+        && signature.object_version == 2
+        && signature.record_digest == second
+        && first != second)
+}
+
+/// The six steps of the technical golden closed loop, each with a
+/// deterministic self test and live measurements from the acting tenant.
+async fn golden_loop(
+    state: &AppState,
+    ctx: &ReqCtx,
+    tampered_probe_detected: bool,
+    checks_passed: usize,
+    checks_total: usize,
+) -> ApiResult<Vec<Value>> {
+    let tenant = ctx.tenant_id();
+
+    let mut tx = begin_tenant(state.pool(), tenant).await?;
+
+    let drafts: (i64, i64) = sqlx::query_as(
+        "SELECT count(*)::bigint,
+                count(*) FILTER (WHERE CASE
+                    WHEN jsonb_typeof(citations) = 'array' THEN jsonb_array_length(citations) = 0
+                    ELSE true END)::bigint
+           FROM quality_events
+          WHERE tenant_id = $1 AND origin = 'AI_DRAFTED'",
+    )
+    .bind(tenant)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let keys: (i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*)::bigint,
+                count(*) FILTER (WHERE response_status IS NULL)::bigint,
+                count(*) FILTER (WHERE length(fingerprint) <> 64)::bigint
+           FROM idempotency_keys
+          WHERE tenant_id = $1",
+    )
+    .bind(tenant)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let agent_g3_rejections: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM audit_records
+          WHERE tenant_id = $1 AND action = 'SECURITY_AGENT_G3_REJECTED'",
+    )
+    .bind(tenant)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let signatures: (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*)::bigint,
+                count(*) FILTER (WHERE s.signer_kind <> 'HUMAN')::bigint,
+                count(*) FILTER (WHERE s.record_digest = '')::bigint,
+                count(*) FILTER (WHERE a.id IS NULL)::bigint
+           FROM signatures s
+           LEFT JOIN audit_records a
+             ON a.id = s.audit_record_id AND a.tenant_id = s.tenant_id
+          WHERE s.tenant_id = $1",
+    )
+    .bind(tenant)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    let citation_ok = citation_self_test(tenant);
+    let step_a = golden_step(
+        "A",
+        "引用拒收 citation rejection",
+        "an agent draft without citations, with an unresolvable citation and with a non-applicable \
+version is refused; only a resolvable applicable citation is accepted",
+        citation_ok,
+        json!({
+            "ai_drafted_events": drafts.0,
+            "uncited_ai_drafts": drafts.1,
+        }),
+        citation_ok && drafts.1 == 0,
+    );
+
+    let idempotency_ok = idempotency_self_test();
+    let step_b = golden_step(
+        "B",
+        "幂等 idempotency",
+        "the same method, path and body produce the same fingerprint; a different body or path \
+produces a different one",
+        idempotency_ok,
+        json!({
+            "idempotency_keys": keys.0,
+            "unsettled_keys": keys.1,
+            "malformed_fingerprints": keys.2,
+        }),
+        idempotency_ok && keys.1 == 0 && keys.2 == 0,
+    );
+
+    let g3_ok = g3_self_test(tenant);
+    let step_c = golden_step(
+        "C",
+        "G3拒绝 G3 refusal",
+        "an agent signing is refused and security audited, a G2 human signing is refused, a G3 \
+human signing is permitted",
+        g3_ok,
+        json!({ "agent_g3_rejections": agent_g3_rejections }),
+        g3_ok,
+    );
+
+    let signature_ok = signature_self_test()?;
+    let step_d = golden_step(
+        "D",
+        "人签事务 human signature transaction",
+        "a signature is human only and binds the digest of the record version it signs",
+        signature_ok,
+        json!({
+            "signatures": signatures.0,
+            "non_human_signatures": signatures.1,
+            "unbound_signatures": signatures.2,
+            "orphan_signatures": signatures.3,
+        }),
+        signature_ok && signatures.1 == 0 && signatures.2 == 0 && signatures.3 == 0,
+    );
+
+    let step_e = golden_step(
+        "E",
+        "篡改检出 tamper detection",
+        "an intact probe chain verifies and a tampered probe chain is detected at the edited \
+record",
+        tampered_probe_detected,
+        json!({ "tampered_probe_detected": tampered_probe_detected }),
+        tampered_probe_detected,
+    );
+
+    let step_f = golden_step(
+        "F",
+        "自动测试报告 automated test report",
+        "this report states its own evidence and its limitations",
+        true,
+        json!({
+            "checks_passed": checks_passed as i64,
+            "checks_total": checks_total as i64,
+        }),
+        checks_passed == checks_total,
+    );
+
+    Ok(vec![step_a, step_b, step_c, step_d, step_e, step_f])
 }

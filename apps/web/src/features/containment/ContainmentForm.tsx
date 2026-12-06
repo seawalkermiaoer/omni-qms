@@ -1,25 +1,29 @@
 import { useState } from 'react'
-import type { ContainmentAction } from '@/shared/types'
+import { useTranslation } from '@/shared/i18n'
+import type { AuthorizationKind, ContainmentActionType } from '@/shared/types'
 
-export const containmentActionTypes: ContainmentAction['actionType'][] = [
+export const containmentActionTypes: ContainmentActionType[] = [
   'LOT_HOLD',
   'LINE_STOP',
   'SHIPMENT_BLOCK',
   'RETEST',
 ]
 
-const actionTypeLabels: Record<ContainmentAction['actionType'], string> = {
-  LOT_HOLD: '批次冻结',
-  LINE_STOP: '产线停机',
-  SHIPMENT_BLOCK: '发运拦截',
-  RETEST: '复检',
-}
+export const authorizationKinds: AuthorizationKind[] = [
+  'G3_SIGNATURE',
+  'POLICY',
+  'DELEGATION',
+  'HUMAN_DECISION',
+]
 
 export interface ContainmentDraft {
-  actionType: ContainmentAction['actionType']
+  actionType: ContainmentActionType
   holdReason: string
   targetSourceSystem: string
   targetRef: string
+  targetVersion: string
+  authorizationKind: AuthorizationKind
+  authorizationReference: string
   quantity: number
   unit: string
   deadlineAt: string
@@ -30,10 +34,14 @@ export interface ContainmentFormProps {
 }
 
 export function ContainmentForm({ onSubmit }: ContainmentFormProps) {
-  const [actionType, setActionType] = useState<ContainmentAction['actionType']>('LOT_HOLD')
+  const { t } = useTranslation()
+  const [actionType, setActionType] = useState<ContainmentActionType>('LOT_HOLD')
   const [holdReason, setHoldReason] = useState('')
   const [targetSourceSystem, setTargetSourceSystem] = useState('')
   const [targetRef, setTargetRef] = useState('')
+  const [targetVersion, setTargetVersion] = useState('')
+  const [authorizationKind, setAuthorizationKind] = useState<AuthorizationKind>('HUMAN_DECISION')
+  const [authorizationReference, setAuthorizationReference] = useState('')
   const [quantity, setQuantity] = useState('')
   const [unit, setUnit] = useState('kg')
   const [deadlineAt, setDeadlineAt] = useState('')
@@ -41,28 +49,36 @@ export function ContainmentForm({ onSubmit }: ContainmentFormProps) {
 
   const submit = () => {
     if (holdReason.trim() === '') {
-      setError('必须填写围堵原因')
+      setError('containment.validation.holdReason')
       return
     }
     if (targetSourceSystem.trim() === '') {
-      setError('必须填写目标系统')
+      setError('containment.validation.targetSystem')
       return
     }
     if (targetRef.trim() === '') {
-      setError('必须填写目标对象')
+      setError('containment.validation.targetRef')
+      return
+    }
+    if (targetVersion.trim() === '') {
+      setError('containment.validation.targetVersion')
+      return
+    }
+    if (authorizationReference.trim() === '') {
+      setError('containment.validation.authorizationReference')
       return
     }
     const parsedQuantity = Number(quantity)
     if (!Number.isFinite(parsedQuantity) || parsedQuantity <= 0) {
-      setError('数量必须为正数')
+      setError('containment.validation.quantity')
       return
     }
     if (unit.trim() === '') {
-      setError('必须填写单位')
+      setError('containment.validation.unit')
       return
     }
     if (deadlineAt.trim() === '') {
-      setError('必须填写截止时间')
+      setError('containment.validation.deadline')
       return
     }
 
@@ -72,6 +88,9 @@ export function ContainmentForm({ onSubmit }: ContainmentFormProps) {
       holdReason: holdReason.trim(),
       targetSourceSystem: targetSourceSystem.trim(),
       targetRef: targetRef.trim(),
+      targetVersion: targetVersion.trim(),
+      authorizationKind,
+      authorizationReference: authorizationReference.trim(),
       quantity: parsedQuantity,
       unit: unit.trim(),
       deadlineAt: deadlineAt.trim(),
@@ -80,25 +99,23 @@ export function ContainmentForm({ onSubmit }: ContainmentFormProps) {
 
   return (
     <section className="containment-form">
-      <h3>发起围堵</h3>
-      {error !== null && <p role="alert">{error}</p>}
+      <h3>{t('containment.submit')}</h3>
+      {error !== null && <p role="alert">{t(error)}</p>}
 
-      <label htmlFor="containment-action-type">动作类型</label>
+      <label htmlFor="containment-action-type">{t('containment.actionType')}</label>
       <select
         id="containment-action-type"
         value={actionType}
-        onChange={(event) =>
-          setActionType(event.target.value as ContainmentAction['actionType'])
-        }
+        onChange={(event) => setActionType(event.target.value as ContainmentActionType)}
       >
         {containmentActionTypes.map((type) => (
           <option key={type} value={type}>
-            {actionTypeLabels[type]}
+            {t(`containment.actionType.${type}`)}
           </option>
         ))}
       </select>
 
-      <label htmlFor="containment-hold-reason">围堵原因</label>
+      <label htmlFor="containment-hold-reason">{t('containment.holdReason')}</label>
       <input
         id="containment-hold-reason"
         type="text"
@@ -106,7 +123,7 @@ export function ContainmentForm({ onSubmit }: ContainmentFormProps) {
         onChange={(event) => setHoldReason(event.target.value)}
       />
 
-      <label htmlFor="containment-target-system">目标系统</label>
+      <label htmlFor="containment-target-system">{t('containment.targetSystem')}</label>
       <input
         id="containment-target-system"
         type="text"
@@ -114,7 +131,7 @@ export function ContainmentForm({ onSubmit }: ContainmentFormProps) {
         onChange={(event) => setTargetSourceSystem(event.target.value)}
       />
 
-      <label htmlFor="containment-target-ref">目标对象</label>
+      <label htmlFor="containment-target-ref">{t('containment.targetRef')}</label>
       <input
         id="containment-target-ref"
         type="text"
@@ -122,7 +139,36 @@ export function ContainmentForm({ onSubmit }: ContainmentFormProps) {
         onChange={(event) => setTargetRef(event.target.value)}
       />
 
-      <label htmlFor="containment-quantity">数量</label>
+      <label htmlFor="containment-target-version">{t('containment.targetVersion')}</label>
+      <input
+        id="containment-target-version"
+        type="text"
+        value={targetVersion}
+        onChange={(event) => setTargetVersion(event.target.value)}
+      />
+
+      <label htmlFor="containment-authorization-kind">{t('containment.authorizationKind')}</label>
+      <select
+        id="containment-authorization-kind"
+        value={authorizationKind}
+        onChange={(event) => setAuthorizationKind(event.target.value as AuthorizationKind)}
+      >
+        {authorizationKinds.map((kind) => (
+          <option key={kind} value={kind}>
+            {t(`containment.authorizationKind.${kind}`)}
+          </option>
+        ))}
+      </select>
+
+      <label htmlFor="containment-authorization-reference">{t('containment.authorizationReference')}</label>
+      <input
+        id="containment-authorization-reference"
+        type="text"
+        value={authorizationReference}
+        onChange={(event) => setAuthorizationReference(event.target.value)}
+      />
+
+      <label htmlFor="containment-quantity">{t('containment.quantity')}</label>
       <input
         id="containment-quantity"
         type="number"
@@ -130,7 +176,7 @@ export function ContainmentForm({ onSubmit }: ContainmentFormProps) {
         onChange={(event) => setQuantity(event.target.value)}
       />
 
-      <label htmlFor="containment-unit">单位</label>
+      <label htmlFor="containment-unit">{t('containment.unit')}</label>
       <input
         id="containment-unit"
         type="text"
@@ -138,7 +184,7 @@ export function ContainmentForm({ onSubmit }: ContainmentFormProps) {
         onChange={(event) => setUnit(event.target.value)}
       />
 
-      <label htmlFor="containment-deadline">截止时间</label>
+      <label htmlFor="containment-deadline">{t('containment.deadline')}</label>
       <input
         id="containment-deadline"
         type="text"
@@ -147,7 +193,7 @@ export function ContainmentForm({ onSubmit }: ContainmentFormProps) {
       />
 
       <button type="button" onClick={submit}>
-        发起围堵
+        {t('containment.submit')}
       </button>
     </section>
   )

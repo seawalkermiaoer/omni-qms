@@ -46,6 +46,9 @@ test('质量链全流程：源系统事实 → 围堵核实 → CAPA 有效性 �
   await page.getByLabel('围堵原因').fill('MICROBIOLOGICAL')
   await page.getByLabel('目标系统').fill('WMS')
   await page.getByLabel('目标对象').fill('LOT-2026-0001')
+  await page.getByLabel('目标版本').fill('1')
+  await page.getByLabel('授权依据种类').selectOption('HUMAN_DECISION')
+  await page.getByLabel('授权依据', { exact: true }).fill('QA-DECISION-0001')
   await page.getByLabel('数量', { exact: true }).fill('100')
   await page.getByLabel('截止时间').fill(isoOffsetDays(30))
   await page.getByRole('button', { name: '发起围堵' }).click()
@@ -85,6 +88,7 @@ test('质量链全流程：源系统事实 → 围堵核实 → CAPA 有效性 �
   const ack = await ackContainment({
     actionId: String(action?.id),
     commandId: String(action?.command_id),
+    targetVersion: '1',
     status: 'ACCEPTED',
     actualState: 'HELD',
     evidence: sourceEvidenceRef(String(wms.id)),
@@ -154,12 +158,32 @@ test('质量链全流程：源系统事实 → 围堵核实 → CAPA 有效性 �
   expect(blocked.status).toBe(409)
   expect(errorCode(blocked.body)).toBe('CLOSURE_BLOCKED')
 
-  // 源系统复检合格后解除阻断
+  // 复检合格不得覆盖初次不合格：无理由、无审批的复检不解除阻断
+  await createSourceRecord({
+    sourceSystem: 'LIMS',
+    sourceRecordId: uniqueRef('LIMS-RETEST-UNQUALIFIED'),
+    occurredAt: new Date().toISOString(),
+    payload: inspectionPayload('NORMAL', 1),
+    objectId: eventId,
+  })
+  const stillBlocked = await getEvent(qa.token, eventId)
+  expect(
+    (stillBlocked.closure_assessment as { blockers: Array<{ code: string }> }).blockers.map(
+      (blocker) => blocker.code,
+    ),
+  ).toContain('ABNORMAL_TEST')
+
+  // 源系统复检（指明初检记录、附复检理由与审批）后解除阻断
   await createSourceRecord({
     sourceSystem: 'LIMS',
     sourceRecordId: uniqueRef('LIMS-RETEST'),
     occurredAt: new Date().toISOString(),
-    payload: inspectionPayload('NORMAL', 1),
+    payload: {
+      ...inspectionPayload('NORMAL', 1),
+      retest_of: sourceId,
+      retest_reason: '复检：培养基污染已排除',
+      approved_by: 'QA-LEAD',
+    },
     objectId: eventId,
   })
 

@@ -59,6 +59,14 @@ async fn create_source(
 }
 
 async fn event_from_source(app: &TestApp, source_record_id: &str) -> Value {
+    event_from_source_with_rule(app, source_record_id, "RULE_INSPECTION_ABNORMAL").await
+}
+
+async fn event_from_source_with_rule(
+    app: &TestApp,
+    source_record_id: &str,
+    rule_id: &str,
+) -> Value {
     let (status, created) = send(
         app,
         Req::post("/api/v1/events/from-source")
@@ -66,7 +74,7 @@ async fn event_from_source(app: &TestApp, source_record_id: &str) -> Value {
             .idem(&idem_key())
             .body(json!({
                 "source_record_id": source_record_id,
-                "rule_id": "RULE_INSPECTION_ABNORMAL",
+                "rule_id": rule_id,
                 "severity": "MAJOR",
                 "title": "Synthetic abnormal inspection result",
                 "description": "Deterministic rule fired on linked LIMS evidence",
@@ -94,6 +102,8 @@ async fn create_containment(app: &TestApp, token: &str, event_id: &str, reason: 
                 "hold_reason": reason,
                 "target_source_system": "WMS",
                 "target_ref": "LOT-2026-0001",
+                "target_version": "1",
+                "authorization_basis": {"kind": "HUMAN_DECISION", "reference": "QA-DECISION-0001"},
                 "quantity": 100,
                 "unit": "kg",
                 "deadline_at": "2027-01-01T00:00:00Z",
@@ -126,6 +136,7 @@ async fn ack(
         .idem(&idem_key())
         .body(json!({
             "command_id": command_id,
+            "target_version": "1",
             "source_system": "WMS",
             "status": status_value,
             "actual_state": actual_state,
@@ -241,6 +252,7 @@ async fn containment_state_rules_are_enforced_end_to_end() {
         .idem(&idem_key())
         .body(json!({
             "command_id": command_id,
+            "target_version": "1",
             "source_system": "MES",
             "status": "ACCEPTED",
             "actual_state": "HELD",
@@ -367,7 +379,7 @@ async fn failed_containment_blocks_closure() {
         None,
     )
     .await;
-    // Force an event even though the result is normal, using the deterministic
+    // A normal result is not a finding, so the event comes from the deterministic
     // missing-test rule on a second record.
     let missing = create_source(
         &app,
@@ -378,7 +390,9 @@ async fn failed_containment_blocks_closure() {
         None,
     )
     .await;
-    let event = event_from_source(&app, missing["id"].as_str().unwrap()).await;
+    let event =
+        event_from_source_with_rule(&app, missing["id"].as_str().unwrap(), "RULE_MISSING_TEST")
+            .await;
     let event_id = event["id"].as_str().unwrap().to_string();
     let _ = source;
 
@@ -674,13 +688,18 @@ async fn full_quality_chain_closes_with_an_authorized_signature() {
         .collect();
     assert!(codes.contains(&"ABNORMAL_TEST".to_string()), "{codes:?}");
 
-    // 8. a retest that is normal and fresh unblocks the required test
+    // 8. a retest that names the initial test and carries a reason and an
+    //    approval unblocks the required test
+    let mut retest_payload = inspection_payload("NORMAL", 1);
+    retest_payload["retest_of"] = json!(source_id);
+    retest_payload["retest_reason"] = json!("复检：培养基污染已排除");
+    retest_payload["approved_by"] = json!("QA-LEAD");
     create_source(
         &app,
         "LIMS",
         "LIMS-CHAIN-0005-RETEST",
         &now_iso(),
-        inspection_payload("NORMAL", 1),
+        retest_payload,
         Some(&event_id),
     )
     .await;

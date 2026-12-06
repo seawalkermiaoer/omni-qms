@@ -88,6 +88,7 @@ pub struct TestApp {
     pub app_pool: PgPool,
     pub database: String,
     pub app_url: String,
+    pub object_store_root: std::path::PathBuf,
 }
 
 impl TestApp {
@@ -98,6 +99,7 @@ impl TestApp {
     pub async fn cleanup(&self) {
         self.admin_pool.close().await;
         self.app_pool.close().await;
+        let _ = std::fs::remove_dir_all(&self.object_store_root);
         let admin = PgPoolOptions::new()
             .max_connections(1)
             .connect(&admin_url())
@@ -116,7 +118,10 @@ async fn ensure_roles(admin: &PgPool) {
             format!(
                 "DO $$ BEGIN
                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{APP_ROLE}') THEN
-                     CREATE ROLE {APP_ROLE} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+                     BEGIN
+                       CREATE ROLE {APP_ROLE} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+                     EXCEPTION WHEN duplicate_object THEN NULL;
+                     END;
                    END IF;
                  END $$;"
             )
@@ -202,7 +207,9 @@ pub async fn create_app() -> TestApp {
         .await
         .expect("connect as app role");
 
-    let config = AppConfig::from_env_for_tests(app_parsed.as_str());
+    let mut config = AppConfig::from_env_for_tests(app_parsed.as_str());
+    let object_store_root = std::env::temp_dir().join(format!("qms-objects-{database}"));
+    config.object_store_root = object_store_root.clone();
     let state = AppState::new(config, app_pool.clone());
     let router = qms_api::build_router(state);
 
@@ -212,6 +219,50 @@ pub async fn create_app() -> TestApp {
         app_pool,
         database,
         app_url: app_parsed.to_string(),
+        object_store_root,
+    }
+}
+
+/// Builds the real router against a database that already exists.
+///
+/// The restore tests use this to boot the application against a database that
+/// was restored from a backup, so every later assertion runs through the same
+/// routes, authorization and row level security as a live deployment.
+pub async fn app_for_database(database: &str, object_store_root: std::path::PathBuf) -> TestApp {
+    init_env();
+    let base = admin_url();
+    let db_admin_url = replace_database(&base, database);
+    let admin_pool = PgPoolOptions::new()
+        .max_connections(4)
+        .connect(&db_admin_url)
+        .await
+        .expect("connect existing database as admin");
+
+    let mut app_parsed = url::Url::parse(&db_admin_url).expect("valid app url");
+    app_parsed
+        .set_username(APP_ROLE)
+        .expect("set app role username");
+    if app_parsed.password().is_some() {
+        app_parsed.set_password(None).expect("clear password");
+    }
+    let app_pool = PgPoolOptions::new()
+        .max_connections(5)
+        .connect(app_parsed.as_str())
+        .await
+        .expect("connect existing database as app role");
+
+    let mut config = AppConfig::from_env_for_tests(app_parsed.as_str());
+    config.object_store_root = object_store_root.clone();
+    let state = AppState::new(config, app_pool.clone());
+    let router = qms_api::build_router(state);
+
+    TestApp {
+        router,
+        admin_pool,
+        app_pool,
+        database: database.to_string(),
+        app_url: app_parsed.to_string(),
+        object_store_root,
     }
 }
 
@@ -250,6 +301,10 @@ impl Req {
 
     pub fn patch(uri: &str) -> Self {
         Self::new(Method::PATCH, uri)
+    }
+
+    pub fn put(uri: &str) -> Self {
+        Self::new(Method::PUT, uri)
     }
 
     pub fn token(mut self, token: &str) -> Self {

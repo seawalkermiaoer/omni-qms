@@ -39,6 +39,15 @@ fn draft_body() -> Value {
             "quote": "clause 4.2 cold chain limit"
         }],
         "source_refs": [],
+        "ai_generation": {
+            "model": "qms-drafter-2026-11",
+            "prompt_version": "draft-v3",
+            "input": "冷链温度曲线 2026-11-01 至 2026-11-03",
+            "rag_slices": [{
+                "source": "controlled_document:dddd0000-0000-0000-0000-000000000001@1.0",
+                "text": "clause 4.2 cold chain limit"
+            }]
+        },
         "dry_run": false
     })
 }
@@ -233,6 +242,8 @@ async fn a_delegation_never_unlocks_g3_signing_or_containment() {
                 "hold_reason": "MICROBIOLOGICAL",
                 "target_source_system": "WMS",
                 "target_ref": "LOT-2026-0001",
+                "target_version": "1",
+                "authorization_basis": {"kind": "HUMAN_DECISION", "reference": "QA-DECISION-0001"},
                 "quantity": 100,
                 "unit": "kg",
                 "deadline_at": "2026-12-06T00:00:00Z",

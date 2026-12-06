@@ -282,14 +282,12 @@ async fn resolve_linked(
 
 async fn insert_revision(
     tx: &mut Tx,
-    tenant_id: Uuid,
+    ctx: &ReqCtx,
     record_id: Uuid,
     version: i64,
     status: &str,
     payload: &Value,
     reason: &str,
-    actor_id: Uuid,
-    actor_kind: &str,
 ) -> ApiResult<()> {
     sqlx::query(
         "INSERT INTO object_record_revisions
@@ -298,21 +296,20 @@ async fn insert_revision(
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
     )
     .bind(Uuid::new_v4())
-    .bind(tenant_id)
+    .bind(ctx.tenant_id())
     .bind(record_id)
     .bind(version as i32)
     .bind(status)
     .bind(payload)
     .bind(reason)
-    .bind(actor_id)
-    .bind(actor_kind)
+    .bind(ctx.actor_id())
+    .bind(ctx.actor_kind())
     .execute(&mut **tx)
     .await?;
     Ok(())
 }
 
-fn require_if_match(body: &Value, header: Option<&str>, current: i64) -> ApiResult<()> {
-    let _ = body;
+fn require_if_match(header: Option<&str>, current: i64) -> ApiResult<()> {
     let Some(raw) = header else {
         return Ok(());
     };
@@ -413,18 +410,7 @@ pub async fn create_record(
     .execute(&mut *tx)
     .await?;
 
-    insert_revision(
-        &mut tx,
-        ctx.tenant_id(),
-        id,
-        1,
-        status,
-        &payload,
-        "created",
-        ctx.actor_id(),
-        ctx.actor_kind(),
-    )
-    .await?;
+    insert_revision(&mut tx, &ctx, id, 1, status, &payload, "created").await?;
 
     append_audit(
         &mut tx,
@@ -593,7 +579,6 @@ pub async fn revise_record(
     let row = load_record(&mut tx, ctx.tenant_id(), &object_type, record_id).await?;
     let version = i64::from(row.get::<i32, _>("version"));
     require_if_match(
-        &body,
         headers
             .get("if-match")
             .and_then(|value| value.to_str().ok()),
@@ -638,14 +623,12 @@ pub async fn revise_record(
 
     insert_revision(
         &mut tx,
-        ctx.tenant_id(),
+        &ctx,
         record_id,
         new_version,
         &status,
         &merged,
         &reason,
-        ctx.actor_id(),
-        ctx.actor_kind(),
     )
     .await?;
 
@@ -738,14 +721,12 @@ async fn apply_transition(
 
     insert_revision(
         tx,
-        ctx.tenant_id(),
+        ctx,
         record_id,
         new_version,
         &plan.to,
         &plan.payload,
         reason,
-        ctx.actor_id(),
-        ctx.actor_kind(),
     )
     .await?;
 

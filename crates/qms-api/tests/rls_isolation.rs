@@ -305,14 +305,14 @@ async fn object_contract_endpoint_serves_the_registry() {
     assert_eq!(status, axum::http::StatusCode::NOT_FOUND, "{body}");
     assert_eq!(error_code(&body), "OBJECT_CONTRACT_NOT_FOUND");
 
-    // Registered-only objects must not claim an implemented workflow.
+    // Every base object now has an enforced workflow.
     let (status, body) = send(
         &app,
         Req::get("/api/v1/contracts/objects/ChangeControl").token(&token),
     )
     .await;
     assert_eq!(status, axum::http::StatusCode::OK, "{body}");
-    assert_eq!(body["workflow_status"], "REGISTERED_ONLY");
+    assert_eq!(body["workflow_status"], "IMPLEMENTED");
 
     app.cleanup().await;
 }

@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { calculateAllocationBalance, recallCategories, type AllocationBalance } from './recall'
+import { formatDateTime, formatNumber, useTranslation } from '@/shared/i18n'
+import { calculateAllocationBalance, recallCategories, RecallValidationError, type AllocationBalance } from './recall'
 import type { LotAllocation, RecallCase, RecallCategory, RecallQuantitiesInput } from '@/shared/types'
 
 export interface RecallPanelProps {
@@ -14,14 +15,6 @@ interface RowDraft {
   category: RecallCategory
 }
 
-const categoryLabels: Record<RecallCategory, string> = {
-  INVENTORY_HELD: '库存冻结',
-  RECOVERED_PENDING_DISPOSAL: '回收待处置',
-  DISPOSED: '已处置',
-  IN_TRANSIT_CONTROLLED: '在途受控',
-  UNRECOVERED: '未追回',
-}
-
 function emptyRow(): RowDraft {
   return { lotRef: '', quantity: '', category: 'INVENTORY_HELD' }
 }
@@ -31,6 +24,7 @@ function parseQuantity(raw: string): number {
 }
 
 export function RecallPanel({ recall, onSubmitQuantities, asOf }: RecallPanelProps) {
+  const { t } = useTranslation()
   const [affected, setAffected] = useState('')
   const [unit, setUnit] = useState('kg')
   const [rows, setRows] = useState<RowDraft[]>([emptyRow()])
@@ -50,16 +44,16 @@ export function RecallPanel({ recall, onSubmitQuantities, asOf }: RecallPanelPro
   try {
     balance = calculateAllocationBalance(parseQuantity(affected), allocations)
   } catch (cause) {
-    balanceError = cause instanceof Error ? cause.message : '数量无法核对'
+    balanceError = cause instanceof RecallValidationError ? cause.key : 'recalls.validation.balance'
   }
 
   const handleSubmit = () => {
     if (balanceError !== null || balance === null) {
-      setError(balanceError ?? '数量无法核对')
+      setError(balanceError ?? 'recalls.validation.balance')
       return
     }
     if (!balance.balanced && (reason.trim() === '' || namedOwner.trim() === '')) {
-      setError('差异必须给出具名说明')
+      setError('recalls.validation.explanation')
       return
     }
 
@@ -85,11 +79,11 @@ export function RecallPanel({ recall, onSubmitQuantities, asOf }: RecallPanelPro
   return (
     <section className="recall-panel">
       <h2>
-        {recall.recallLevel} · {recall.scope}
+        {t(`recalls.level.${recall.recallLevel}`, { defaultValue: recall.recallLevel })} · {recall.scope}
       </h2>
-      <p>启动时间：{recall.startedAt}</p>
+      <p>{t('recalls.startedAtValue', { value: formatDateTime(recall.startedAt) })}</p>
 
-      <label htmlFor="recall-affected">受影响数量</label>
+      <label htmlFor="recall-affected">{t('recalls.affected')}</label>
       <input
         id="recall-affected"
         type="number"
@@ -97,7 +91,7 @@ export function RecallPanel({ recall, onSubmitQuantities, asOf }: RecallPanelPro
         onChange={(event) => setAffected(event.target.value)}
       />
 
-      <label htmlFor="recall-unit">单位</label>
+      <label htmlFor="recall-unit">{t('recalls.unit')}</label>
       <input
         id="recall-unit"
         type="text"
@@ -108,10 +102,10 @@ export function RecallPanel({ recall, onSubmitQuantities, asOf }: RecallPanelPro
       <table className="recall-allocations">
         <thead>
           <tr>
-            <th scope="col">批号</th>
-            <th scope="col">数量</th>
-            <th scope="col">去向</th>
-            <th scope="col">操作</th>
+            <th scope="col">{t('recalls.lot')}</th>
+            <th scope="col">{t('recalls.quantity')}</th>
+            <th scope="col">{t('recalls.category')}</th>
+            <th scope="col">{t('recalls.actions')}</th>
           </tr>
         </thead>
         <tbody>
@@ -122,7 +116,7 @@ export function RecallPanel({ recall, onSubmitQuantities, asOf }: RecallPanelPro
                 <td>
                   <input
                     type="text"
-                    aria-label={`批号 ${position}`}
+                    aria-label={t('recalls.lotRow', { position: formatNumber(position) })}
                     value={row.lotRef}
                     onChange={(event) =>
                       setRows((current) =>
@@ -136,7 +130,7 @@ export function RecallPanel({ recall, onSubmitQuantities, asOf }: RecallPanelPro
                 <td>
                   <input
                     type="number"
-                    aria-label={`数量 ${position}`}
+                    aria-label={t('recalls.quantityRow', { position: formatNumber(position) })}
                     value={row.quantity}
                     onChange={(event) =>
                       setRows((current) =>
@@ -149,7 +143,7 @@ export function RecallPanel({ recall, onSubmitQuantities, asOf }: RecallPanelPro
                 </td>
                 <td>
                   <select
-                    aria-label={`去向 ${position}`}
+                    aria-label={t('recalls.categoryRow', { position: formatNumber(position) })}
                     value={row.category}
                     onChange={(event) =>
                       setRows((current) =>
@@ -163,7 +157,7 @@ export function RecallPanel({ recall, onSubmitQuantities, asOf }: RecallPanelPro
                   >
                     {recallCategories.map((category) => (
                       <option key={category} value={category}>
-                        {categoryLabels[category]}
+                        {t(`recalls.category.${category}`, { defaultValue: category })}
                       </option>
                     ))}
                   </select>
@@ -171,11 +165,11 @@ export function RecallPanel({ recall, onSubmitQuantities, asOf }: RecallPanelPro
                 <td>
                   <button
                     type="button"
-                    aria-label={`移除批号 ${position}`}
+                    aria-label={t('recalls.removeRow', { position: formatNumber(position) })}
                     disabled={rows.length === 1}
                     onClick={() => setRows((current) => current.filter((_, itemIndex) => itemIndex !== index))}
                   >
-                    移除
+                    {t('recalls.remove')}
                   </button>
                 </td>
               </tr>
@@ -185,21 +179,21 @@ export function RecallPanel({ recall, onSubmitQuantities, asOf }: RecallPanelPro
       </table>
 
       <button type="button" onClick={() => setRows((current) => [...current, emptyRow()])}>
-        新增批号
+        {t('recalls.addLot')}
       </button>
 
       {balance !== null && (
         <p className="recall-balance">
-          <span>合计 {balance.accounted}</span>
+          <span>{t('recalls.total', { value: formatNumber(balance.accounted) })}</span>
           {balance.balanced ? (
-            <span className="balanced">已平衡</span>
+            <span className="balanced">{t('recalls.balanced')}</span>
           ) : (
-            <span className="unbalanced">差异 {balance.difference}</span>
+            <span className="unbalanced">{t('recalls.difference', { value: formatNumber(balance.difference) })}</span>
           )}
         </p>
       )}
 
-      <label htmlFor="recall-reason">差异说明</label>
+      <label htmlFor="recall-reason">{t('recalls.reason')}</label>
       <input
         id="recall-reason"
         type="text"
@@ -207,7 +201,7 @@ export function RecallPanel({ recall, onSubmitQuantities, asOf }: RecallPanelPro
         onChange={(event) => setReason(event.target.value)}
       />
 
-      <label htmlFor="recall-owner">具名责任人</label>
+      <label htmlFor="recall-owner">{t('recalls.namedOwner')}</label>
       <input
         id="recall-owner"
         type="text"
@@ -215,10 +209,10 @@ export function RecallPanel({ recall, onSubmitQuantities, asOf }: RecallPanelPro
         onChange={(event) => setNamedOwner(event.target.value)}
       />
 
-      {error !== null && <p role="alert">{error}</p>}
+      {error !== null && <p role="alert">{t(error)}</p>}
 
       <button type="button" onClick={handleSubmit}>
-        提交数量核对
+        {t('recalls.submitQuantities')}
       </button>
     </section>
   )

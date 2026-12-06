@@ -11,10 +11,12 @@ import type {
   EffectivenessInput,
   EffectivenessResult,
   EventStatus,
+  OutboxMessage,
   QualityEvent,
   RecallBalanceResult,
   RecallCase,
   RecallQuantitiesInput,
+  SourceFreshness,
 } from '@/shared/types'
 
 export interface AuditEntry {
@@ -44,6 +46,11 @@ export interface TransitionEventInput {
   reason: string
 }
 
+export interface ReplayOutboxInput {
+  outboxId: string
+  reason: string
+}
+
 export interface QmsDataApi {
   listEvents(): Promise<QualityEvent[]>
   getEvent(eventId: string): Promise<QualityEvent>
@@ -60,4 +67,7 @@ export interface QmsDataApi {
   createRecall(input: CreateRecallInput): Promise<RecallCase>
   listRecalls(): Promise<RecallCase[]>
   submitRecallQuantities(input: RecallQuantitiesInput): Promise<RecallBalanceResult>
+  listOutboxMessages(): Promise<OutboxMessage[]>
+  replayOutboxMessage(input: ReplayOutboxInput): Promise<OutboxMessage>
+  listSourceFreshness(): Promise<SourceFreshness[]>
 }

@@ -1,3 +1,4 @@
+import { useTranslation } from '@/shared/i18n'
 import type { EvidenceRefInput } from '@/shared/types'
 
 export interface EvidenceDraft {
@@ -35,6 +36,7 @@ export interface EvidenceRefRowsProps {
 }
 
 export function EvidenceRefRows({ labelPrefix, rows, onChange }: EvidenceRefRowsProps) {
+  const { t } = useTranslation()
   const update = (index: number, patch: Partial<EvidenceDraft>) => {
     onChange(rows.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)))
   }
@@ -44,10 +46,10 @@ export function EvidenceRefRows({ labelPrefix, rows, onChange }: EvidenceRefRows
       <table>
         <thead>
           <tr>
-            <th scope="col">类型</th>
-            <th scope="col">编号</th>
-            <th scope="col">版本</th>
-            <th scope="col">操作</th>
+            <th scope="col">{t('evidence.type')}</th>
+            <th scope="col">{t('evidence.id')}</th>
+            <th scope="col">{t('evidence.version')}</th>
+            <th scope="col">{t('evidence.actions')}</th>
           </tr>
         </thead>
         <tbody>
@@ -57,13 +59,13 @@ export function EvidenceRefRows({ labelPrefix, rows, onChange }: EvidenceRefRows
               <tr key={position}>
                 <td>
                   <select
-                    aria-label={`${labelPrefix}类型 ${position}`}
+                    aria-label={t('evidence.rowType', { labelPrefix, position })}
                     value={row.refType}
                     onChange={(event) => update(index, { refType: event.target.value })}
                   >
                     {evidenceRefTypes.map((refType) => (
                       <option key={refType} value={refType}>
-                        {refType}
+                        {t(`evidence.refType.${refType}`)}
                       </option>
                     ))}
                   </select>
@@ -71,7 +73,7 @@ export function EvidenceRefRows({ labelPrefix, rows, onChange }: EvidenceRefRows
                 <td>
                   <input
                     type="text"
-                    aria-label={`${labelPrefix}编号 ${position}`}
+                    aria-label={t('evidence.rowId', { labelPrefix, position })}
                     value={row.refId}
                     onChange={(event) => update(index, { refId: event.target.value })}
                   />
@@ -79,7 +81,7 @@ export function EvidenceRefRows({ labelPrefix, rows, onChange }: EvidenceRefRows
                 <td>
                   <input
                     type="text"
-                    aria-label={`${labelPrefix}版本 ${position}`}
+                    aria-label={t('evidence.rowVersion', { labelPrefix, position })}
                     value={row.version}
                     onChange={(event) => update(index, { version: event.target.value })}
                   />
@@ -87,11 +89,11 @@ export function EvidenceRefRows({ labelPrefix, rows, onChange }: EvidenceRefRows
                 <td>
                   <button
                     type="button"
-                    aria-label={`移除${labelPrefix} ${position}`}
+                    aria-label={t('evidence.removeRow', { labelPrefix, position })}
                     disabled={rows.length === 1}
                     onClick={() => onChange(rows.filter((_, rowIndex) => rowIndex !== index))}
                   >
-                    移除
+                    {t('evidence.remove')}
                   </button>
                 </td>
               </tr>
@@ -100,7 +102,7 @@ export function EvidenceRefRows({ labelPrefix, rows, onChange }: EvidenceRefRows
         </tbody>
       </table>
       <button type="button" onClick={() => onChange([...rows, emptyEvidenceDraft()])}>
-        新增{labelPrefix}
+        {t('evidence.add', { labelPrefix })}
       </button>
     </div>
   )
