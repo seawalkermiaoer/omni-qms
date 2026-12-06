@@ -116,12 +116,13 @@ async fn ensure_roles(admin: &PgPool) {
     admin
         .execute(
             format!(
+                // Test binaries run in parallel and share one cluster, so the
+                // check-then-create must be serialised or two sessions race on
+                // the pg_authid unique index.
                 "DO $$ BEGIN
+                   PERFORM pg_advisory_xact_lock(hashtext('qms_app_role'));
                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{APP_ROLE}') THEN
-                     BEGIN
-                       CREATE ROLE {APP_ROLE} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
-                     EXCEPTION WHEN duplicate_object THEN NULL;
-                     END;
+                     CREATE ROLE {APP_ROLE} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
                    END IF;
                  END $$;"
             )
