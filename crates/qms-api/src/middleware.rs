@@ -278,6 +278,23 @@ fn source_event_scope(bytes: &Bytes) -> Option<String> {
     Some(format!("{system}:{event}"))
 }
 
+/// Removes a reservation whose handler failed, so a retry re-executes instead
+/// of replaying a result that was never recorded.
+async fn release_idempotency_claim(state: &AppState, tenant_id: Uuid, key: &str) {
+    let Ok(mut tx) = begin_tenant(state.pool(), tenant_id).await else {
+        return;
+    };
+    let _ = sqlx::query(
+        "DELETE FROM idempotency_keys
+          WHERE tenant_id = $1 AND key = $2 AND response_status IS NULL",
+    )
+    .bind(tenant_id)
+    .bind(key)
+    .execute(&mut *tx)
+    .await;
+    let _ = tx.commit().await;
+}
+
 /// Idempotency for every write endpoint.
 pub async fn idempotency_middleware(
     State(state): State<AppState>,
@@ -328,27 +345,71 @@ pub async fn idempotency_middleware(
     let scope = source_event_scope(&bytes);
 
     if !dry_run {
-        let lookup = {
+        // Claim the key before the handler runs. A replayed request must never
+        // execute the write twice, so the row is inserted first and filled in
+        // with the response afterwards.
+        let claimed = {
             let mut tx = match begin_tenant(state.pool(), context.tenant_id).await {
                 Ok(tx) => tx,
                 Err(error) => return error.into_response(),
             };
-            let row = sqlx::query(
-                "SELECT fingerprint, response_status, response_body, source_event_scope
-                   FROM idempotency_keys WHERE tenant_id = $1 AND key = $2",
+            let inserted = sqlx::query(
+                "INSERT INTO idempotency_keys
+                    (tenant_id, key, method, path, fingerprint, source_event_scope)
+                 VALUES ($1, $2, $3, $4, $5, $6)
+                 ON CONFLICT (tenant_id, key) DO NOTHING
+                 RETURNING key",
             )
             .bind(context.tenant_id)
             .bind(&key)
+            .bind(method.as_str())
+            .bind(&path)
+            .bind(&incoming)
+            .bind(&scope)
             .fetch_optional(&mut *tx)
             .await;
-            let _ = tx.rollback().await;
-            match row {
-                Ok(row) => row,
-                Err(error) => return ApiError::from(error).into_response(),
+            let claimed = match inserted {
+                Ok(row) => row.is_some(),
+                Err(error) => {
+                    let _ = tx.rollback().await;
+                    return ApiError::from(error).into_response();
+                }
+            };
+            if let Err(error) = tx.commit().await {
+                return ApiError::from(error).into_response();
             }
+            claimed
         };
 
-        if let Some(row) = lookup {
+        if !claimed {
+            let lookup = {
+                let mut tx = match begin_tenant(state.pool(), context.tenant_id).await {
+                    Ok(tx) => tx,
+                    Err(error) => return error.into_response(),
+                };
+                let row = sqlx::query(
+                    "SELECT fingerprint, response_status, response_body, source_event_scope
+                       FROM idempotency_keys WHERE tenant_id = $1 AND key = $2",
+                )
+                .bind(context.tenant_id)
+                .bind(&key)
+                .fetch_optional(&mut *tx)
+                .await;
+                let _ = tx.rollback().await;
+                match row {
+                    Ok(row) => row,
+                    Err(error) => return ApiError::from(error).into_response(),
+                }
+            };
+
+            let Some(row) = lookup else {
+                return ApiError::conflict(
+                    "IDEMPOTENCY_KEY_IN_PROGRESS",
+                    "a request with this Idempotency-Key is still in progress",
+                )
+                .into_response();
+            };
+
             let existing: String = row.get("fingerprint");
             if existing != incoming {
                 let existing_scope: Option<String> = row.get("source_event_scope");
@@ -412,14 +473,22 @@ pub async fn idempotency_middleware(
 
     let response = next.run(request).await;
 
-    if dry_run || !response.status().is_success() {
+    if dry_run {
+        return response;
+    }
+
+    if !response.status().is_success() {
+        release_idempotency_claim(&state, context.tenant_id, &key).await;
         return response;
     }
 
     let (mut response_parts, body) = response.into_parts();
     let response_bytes = match to_bytes(body, MAX_BODY).await {
         Ok(bytes) => bytes,
-        Err(_) => return Response::from_parts(response_parts, Body::empty()),
+        Err(_) => {
+            release_idempotency_claim(&state, context.tenant_id, &key).await;
+            return Response::from_parts(response_parts, Body::empty());
+        }
     };
 
     let parsed: Value = serde_json::from_slice(&response_bytes).unwrap_or(Value::Null);
@@ -433,28 +502,31 @@ pub async fn idempotency_middleware(
             }
         };
         let result = sqlx::query(
-            "INSERT INTO idempotency_keys
-                (tenant_id, key, method, path, fingerprint, source_event_scope,
-                 response_status, response_body)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-             ON CONFLICT (tenant_id, key) DO NOTHING",
+            "UPDATE idempotency_keys
+                SET response_status = $3, response_body = $4, updated_at = now()
+              WHERE tenant_id = $1 AND key = $2",
         )
         .bind(context.tenant_id)
         .bind(&key)
-        .bind(method.as_str())
-        .bind(&path)
-        .bind(&incoming)
-        .bind(&scope)
         .bind(status)
         .bind(&parsed)
         .execute(&mut *tx)
         .await;
         match result {
-            Ok(_) => tx.commit().await.is_ok(),
-            Err(_) => false,
+            Ok(done) if done.rows_affected() == 1 => tx.commit().await.is_ok(),
+            Ok(_) => {
+                let _ = tx.rollback().await;
+                false
+            }
+            Err(_) => {
+                let _ = tx.rollback().await;
+                false
+            }
         }
     };
-    let _ = stored;
+    if !stored {
+        release_idempotency_claim(&state, context.tenant_id, &key).await;
+    }
 
     response_parts.headers.remove(header::CONTENT_LENGTH);
     Response::from_parts(response_parts, Body::from(response_bytes))
