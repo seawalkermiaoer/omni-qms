@@ -498,6 +498,7 @@ pub async fn idempotency_middleware(
         let mut tx = match begin_tenant(state.pool(), context.tenant_id).await {
             Ok(tx) => tx,
             Err(_) => {
+                release_idempotency_claim(&state, context.tenant_id, &key).await;
                 return Response::from_parts(response_parts, Body::from(response_bytes));
             }
         };
