@@ -60,11 +60,7 @@ bash scripts/e2e-acceptance.sh
 
 ## 持续集成
 
-云效 Codeup 仓库 `qms/omni-qms`，main 分支推送自动触发 Flow 流水线「omni-qms CI」：
-
-https://qms-cn-beijing.devops.aliyuncs.com/flow/pipelines/1412395
-
-流水线在云效托管 Linux 构建机上执行 Rust 构建与工作区测试、前端类型检查/单测/构建；不包含 e2e、制品归档与部署。
+代码托管在云效 Codeup，`main` 分支推送自动触发 Flow 流水线（构建 + 测试，不含 e2e、制品归档与部署）。流水线在云效托管 Linux 构建机上执行 Rust 构建与工作区测试、前端类型检查/单测/构建。
 
 ## 设计约束
 
