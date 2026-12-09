@@ -38,7 +38,7 @@ async function undeliveredCommand(token: string): Promise<{ outboxId: string }> 
       event_id: String(event.id),
       action_type: 'LOT_HOLD',
       hold_reason: 'MICROBIOLOGICAL',
-      target_source_system: 'WMS',
+      target_source_system: uniqueRef('E2E-DELIVERY'),
       target_ref: 'LOT-2026-0001',
       target_version: '1',
       authorization_basis: { kind: 'HUMAN_DECISION', reference: 'QA-DECISION-0001' },
@@ -108,6 +108,17 @@ test('有限重试：失败达上限进入死信，死信不自动重试，人�
   await openBusinessPage(page, '审计验真')
   await page.getByRole('button', { name: 'SM3 哈希链一键验真' }).click()
   await expect(page.getByText('哈希链完整')).toBeVisible()
+
+  const delivered = await call('POST', path, {
+    token: qa.token,
+    body: { outcome: 'DELIVERED', detail: 'E2E 模拟连接器恢复投递', dry_run: false },
+  })
+  expect(must(delivered, 200, 'deliver the replayed command').status).toBe('PUBLISHED')
+
+  const final = await call<{ items: Array<Record<string, unknown>> }>('GET', '/api/v1/outbox?limit=500', {
+    token: qa.token,
+  })
+  expect(must(final, 200, 'final outbox').items.find((item) => item.id === outboxId)?.status).toBe('PUBLISHED')
 })
 
 test('已送达的指令不再投递', async () => {

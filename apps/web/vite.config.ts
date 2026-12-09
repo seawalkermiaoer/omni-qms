@@ -5,6 +5,8 @@ export default defineConfig({
   plugins: [react()],
   resolve: { alias: { '@': new URL('./src', import.meta.url).pathname } },
   server: {
+    // Playwright writes locked trace/report artifacts here; watching them crashes the dev server with EBUSY.
+    watch: { ignored: ['**/playwright-report/**', '**/test-results/**'] },
     proxy: {
       '/api': process.env.E2E_API_BASE_URL ?? 'http://127.0.0.1:8080',
       '/health': process.env.E2E_API_BASE_URL ?? 'http://127.0.0.1:8080',

@@ -12,6 +12,7 @@ import {
   isoOffsetDays,
   listContainmentActions,
   loginApi,
+  must,
   sourceEvidenceRef,
   uniqueRef,
 } from './support/api'
@@ -19,6 +20,7 @@ import { loginAs, openEvent, reloadAndOpen } from './support/ui'
 
 test('质量链全流程：源系统事实 → 围堵核实 → CAPA 有效性 → 授权签署关闭', async ({ page }) => {
   const title = uniqueRef('E2E 质量链')
+  const system = 'WMS'
   const qa = await loginApi(QA)
   const director = await loginApi(DIRECTOR)
 
@@ -44,7 +46,7 @@ test('质量链全流程：源系统事实 → 围堵核实 → CAPA 有效性 �
 
   // 人工发起围堵：下发命令不等于完成冻结
   await page.getByLabel('围堵原因').fill('MICROBIOLOGICAL')
-  await page.getByLabel('目标系统').fill('WMS')
+  await page.getByLabel('目标系统').fill(system)
   await page.getByLabel('目标对象').fill('LOT-2026-0001')
   await page.getByLabel('目标版本').fill('1')
   await page.getByLabel('授权依据种类').selectOption('HUMAN_DECISION')
@@ -76,7 +78,7 @@ test('质量链全流程：源系统事实 → 围堵核实 → CAPA 有效性 �
 
   // 源系统回执并核实实际状态
   const wms = await createSourceRecord({
-    sourceSystem: 'WMS',
+    sourceSystem: system,
     sourceRecordId: uniqueRef('WMS'),
     occurredAt: new Date().toISOString(),
     payload: { lot_ref: 'LOT-2026-0001', held: true, quantity: 100 },
@@ -85,7 +87,15 @@ test('质量链全流程：源系统事实 → 围堵核实 → CAPA 有效性 �
   const action = actions.find((item) => item.event_id === eventId)
   expect(action, 'containment action for this event').toBeDefined()
 
+  const delivered = await call('POST', `/api/v1/outbox/${action?.outbox_message_id}/delivery-attempt`, {
+    token: qa.token,
+    body: { outcome: 'DELIVERED', detail: 'E2E 模拟连接器已送达；实际状态另由源事实核实', dry_run: false },
+  })
+  expect(must(delivered, 200, 'record simulated delivery').status).toBe('PUBLISHED')
+  expect(action?.status).toBe('PENDING')
+
   const ack = await ackContainment({
+    sourceSystem: system,
     actionId: String(action?.id),
     commandId: String(action?.command_id),
     targetVersion: '1',
@@ -198,4 +208,9 @@ test('质量链全流程：源系统事实 → 围堵核实 → CAPA 有效性 �
   const closed = await getEvent(qa.token, eventId)
   expect(closed.status).toBe('CLOSED')
   expect(typeof closed.closed_at).toBe('string')
+
+  const final = await call<{ items: Array<Record<string, unknown>> }>('GET', '/api/v1/outbox?limit=500', {
+    token: qa.token,
+  })
+  expect(must(final, 200, 'final outbox').items.find((item) => item.id === action?.outbox_message_id)?.status).toBe('PUBLISHED')
 })

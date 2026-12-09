@@ -83,7 +83,7 @@ async function startSourceStub(initialStatus: number, hang = false): Promise<Sou
 function startWorker(
   endpointUrl: string,
   workerId: string,
-  options: { leaseSeconds?: number; timeoutMs?: number; system?: string } = {},
+  options: { leaseSeconds?: number; timeoutMs?: number; system: string },
 ): ChildProcess {
   if (WORKER_BIN === '') {
     throw new Error('E2E_WORKER_BIN must point at the pre-built qms-outbox-worker binary')
@@ -96,7 +96,7 @@ function startWorker(
       ...process.env,
       QMS_DATABASE_URL: WORKER_DATABASE_URL,
       QMS_OUTBOX_TENANT_ID: TENANT_A,
-      QMS_OUTBOX_ENDPOINTS: `${options.system ?? 'WMS'}=${endpointUrl}`,
+      QMS_OUTBOX_ENDPOINTS: `${options.system}=${endpointUrl}`,
       QMS_OUTBOX_WORKER_ID: workerId,
       QMS_OUTBOX_POLL_MS: '200',
       QMS_OUTBOX_BATCH_SIZE: '1',
@@ -118,7 +118,7 @@ async function outboxMessage(token: string, id: string): Promise<Record<string, 
 
 async function issueHoldCommand(
   token: string,
-  system = 'WMS',
+  system: string,
 ): Promise<{ actionId: string; outboxId: string; targetRef: string }> {
   const lims = await createSourceRecord({
     sourceSystem: 'LIMS',
@@ -164,8 +164,9 @@ test.afterEach(async () => {
 test('worker 经源系统业务 API 写回指令，投递成功不等于已隔离', async () => {
   const qa = await loginApi(QA)
   const stub = await startSourceStub(200)
-  startWorker(stub.url, 'e2e-worker-a')
-  const { actionId, outboxId, targetRef } = await issueHoldCommand(qa.token)
+  const system = uniqueRef('E2E-WORKER-DELIVERY')
+  startWorker(stub.url, 'e2e-worker-a', { system })
+  const { actionId, outboxId, targetRef } = await issueHoldCommand(qa.token, system)
 
   await expect
     .poll(async () => (await outboxMessage(qa.token, outboxId))?.status, { timeout: 30_000 })
@@ -182,6 +183,7 @@ test('worker 经源系统业务 API 写回指令，投递成功不等于已隔�
   expect(ours?.url).toBe('/api/v1/commands')
   expect(ours?.body).toContain('qms.containment.command_issued')
   expect(ours?.idempotencyKey, 'the source system must be able to deduplicate').toBeTruthy()
+  expect(stub.received).toHaveLength(1)
 
   const actions = await listContainmentActions(qa.token)
   const action = actions.find((item) => String(item.id) === actionId)
@@ -203,8 +205,9 @@ test('失败有界重试至死信，死信不自动重试，人工重放后恢�
   test.setTimeout(180_000)
   const qa = await loginApi(QA)
   const stub = await startSourceStub(503)
-  startWorker(stub.url, 'e2e-worker-a')
-  const { outboxId, targetRef } = await issueHoldCommand(qa.token)
+  const system = uniqueRef('E2E-WORKER-RETRY')
+  startWorker(stub.url, 'e2e-worker-a', { system })
+  const { outboxId, targetRef } = await issueHoldCommand(qa.token, system)
 
   await expect
     .poll(async () => (await outboxMessage(qa.token, outboxId))?.status, { timeout: 120_000 })
@@ -234,19 +237,20 @@ test('失败有界重试至死信，死信不自动重试，人工重放后恢�
     .toBe('PUBLISHED')
   const delivered = await outboxMessage(qa.token, outboxId)
   expect(delivered?.attempts).toBe(1)
+  expect(stub.received).toHaveLength(6)
+  expect(stub.received.every((item) => item.body.includes(targetRef))).toBe(true)
 })
 
 test('worker 崩溃后租约过期，另一 worker 接管且不重复投递', async () => {
   const qa = await loginApi(QA)
-  // A dedicated source system keeps this worker away from commands other specs
-  // left pending, so the claim below is provably ours.
+  const system = uniqueRef('E2E-WORKER-TAKEOVER')
   const hanging = await startSourceStub(200, true)
   const crashed = startWorker(hanging.url, 'e2e-worker-crashed', {
     leaseSeconds: 2,
     timeoutMs: 60_000,
-    system: 'MES',
+    system,
   })
-  const { outboxId, targetRef } = await issueHoldCommand(qa.token, 'MES')
+  const { outboxId, targetRef } = await issueHoldCommand(qa.token, system)
 
   await expect
     .poll(async () => (await outboxMessage(qa.token, outboxId))?.claimed_by, { timeout: 30_000 })
@@ -273,7 +277,7 @@ test('worker 崩溃后租约过期，另一 worker 接管且不重复投递', as
     .toBe(true)
 
   const healthy = await startSourceStub(200)
-  startWorker(healthy.url, 'e2e-worker-takeover', { system: 'MES' })
+  startWorker(healthy.url, 'e2e-worker-takeover', { system })
 
   await expect
     .poll(async () => (await outboxMessage(qa.token, outboxId))?.status, { timeout: 30_000 })
@@ -288,7 +292,8 @@ test('worker 崩溃后租约过期，另一 worker 接管且不重复投递', as
 
 test('人工在界面上带原因重放死信：预算恢复且重放留痕', async ({ page }) => {
   const qa = await loginApi(QA)
-  const { outboxId, targetRef } = await issueHoldCommand(qa.token, 'MES')
+  const system = uniqueRef('E2E-WORKER-UI-REPLAY')
+  const { outboxId, targetRef } = await issueHoldCommand(qa.token, system)
 
   // The connector records the failures; the replay itself is a human decision.
   for (let attempt = 1; attempt <= 5; attempt += 1) {
@@ -303,7 +308,7 @@ test('人工在界面上带原因重放死信：预算恢复且重放留痕', as
   await loginAs(page)
   await openBusinessPage(page, '指令投递')
   const outbox = page.locator('.outbox-section')
-  await outbox.getByRole('button', { name: `MES · ${targetRef}`, exact: true }).click()
+  await outbox.getByRole('button', { name: `${system} · ${targetRef}`, exact: true }).click()
   await expect(outbox.getByText('尝试 5 / 5')).toBeVisible()
 
   // An empty reason is refused in the UI, so the budget is never reset silently.
@@ -330,8 +335,6 @@ test('人工在界面上带原因重放死信：预算恢复且重放留痕', as
   expect((entry?.payload as Record<string, unknown>)?.reason).toBe('源系统恢复，人工重放')
   expect(entry?.actor_kind).toBe('HUMAN')
 
-  // The replayed command is deliverable again, and nothing is left pending for
-  // the next test's MES worker to claim instead of its own command.
   const delivered = await call('POST', `/api/v1/outbox/${outboxId}/delivery-attempt`, {
     token: qa.token,
     body: { outcome: 'DELIVERED', dry_run: false },

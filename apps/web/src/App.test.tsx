@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { i18n, LOCALE_STORAGE_KEY } from '@/shared/i18n'
 import { navigation, objectTypes } from '@/shared/navigation'
@@ -8,6 +8,7 @@ import type { QmsApi } from '@/shared/api/qms'
 import type { QmsDataApi } from '@/shared/api/data'
 import type { ObjectsApi } from '@/shared/api/objects'
 import type { QualityEvent } from '@/shared/types'
+import { readFileSync } from 'node:fs'
 
 const actor = {
   id: 'actor-qa',
@@ -110,7 +111,123 @@ function stubDataApi(overrides: Partial<QmsDataApi> = {}): QmsDataApi {
   }
 }
 
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  })
+})
+
+afterEach(() => { vi.restoreAllMocks() })
+
+function renderSignedIn(objectsApi = stubObjectsApi(), dataApi = stubDataApi()) {
+  return render(<App api={stubApi()} dataApi={dataApi} objectsApi={objectsApi}
+    storage={memoryStorage({ 'qms.session.token': 'tok-restored' })} />)
+}
+
 describe('应用外壳', () => {
+  it.each(['paper', 'surface', 'tint'])('青绿小字在 %s 背景上的对比度至少为 4.5:1', (background) => {
+    const styles = readFileSync('src/styles.css', 'utf8')
+    const tokens = Object.fromEntries([...styles.matchAll(/--([a-z-]+):\s*(#[\da-f]{6});/gi)]
+      .map((match) => [match[1], match[2]]))
+    const luminance = (hex: string) => {
+      const channels = hex.slice(1).match(/../g)!.map((channel) => Number.parseInt(channel, 16) / 255)
+        .map((channel) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4)
+      return channels[0]! * 0.2126 + channels[1]! * 0.7152 + channels[2]! * 0.0722
+    }
+    const light = luminance(tokens[background])
+    const dark = luminance(tokens.signal)
+    expect((Math.max(light, dark) + 0.05) / (Math.min(light, dark) + 0.05)).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('顶部栏高度变化时更新侧栏偏移，并在卸载后停止观察', async () => {
+    let height = 140
+    let notify = () => {}
+    const disconnect = vi.fn()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: ResizeObserverCallback) { notify = () => callback([], this) }
+      observe() {}
+      unobserve() {}
+      disconnect = disconnect
+    })
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, 0, 1280, this.tagName === 'HEADER' ? height : 0)
+    })
+    const view = renderSignedIn()
+    const heading = await screen.findByRole('heading', { level: 1, name: '工作台' })
+    const shell = heading.closest<HTMLElement>('.workbench')!
+    expect(shell.style.getPropertyValue('--header-height')).toBe('140px')
+    height = 232
+    await act(async () => { notify() })
+    expect(shell.style.getPropertyValue('--header-height')).toBe('232px')
+    view.unmount()
+    expect(disconnect).toHaveBeenCalledOnce()
+  })
+
+  it.each(['top', 'bottom'])('多行菜单提示在屏幕 %s 边缘完整显示', async (edge) => {
+    localStorage.setItem('qms.navigation.collapsed', 'true')
+    renderSignedIn()
+    const link = await screen.findByRole('link', { name: '指令投递' })
+    const label = within(link).getByText('指令投递')
+    const top = edge === 'top' ? 0 : window.innerHeight - 64
+    vi.spyOn(link, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, top, 60, 48))
+    vi.spyOn(label, 'getBoundingClientRect').mockReturnValue(new DOMRect(84, 0, 240, 108))
+    await act(async () => { link.focus() })
+    const center = Number.parseFloat(label.style.top)
+    expect(center - 54).toBeGreaterThanOrEqual(8)
+    expect(center + 54).toBeLessThanOrEqual(window.innerHeight - 8)
+  })
+
+  it('窗口高度缩小时重新夹紧已显示的菜单提示', async () => {
+    localStorage.setItem('qms.navigation.collapsed', 'true')
+    renderSignedIn()
+    const link = await screen.findByRole('link', { name: '指令投递' })
+    const label = within(link).getByText('指令投递')
+    vi.spyOn(link, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, 700, 60, 48))
+    vi.spyOn(label, 'getBoundingClientRect').mockReturnValue(new DOMRect(84, 0, 240, 108))
+    await act(async () => { link.focus() })
+    expect(Number.parseFloat(label.style.top)).toBeGreaterThan(0)
+    const originalHeight = window.innerHeight
+    Object.defineProperty(window, 'innerHeight', { value: 500, configurable: true })
+    try {
+      await act(async () => { window.dispatchEvent(new Event('resize')) })
+      const center = Number.parseFloat(label.style.top)
+      expect(center - 54).toBeGreaterThanOrEqual(8)
+      expect(center + 54).toBeLessThanOrEqual(492)
+    } finally {
+      Object.defineProperty(window, 'innerHeight', { value: originalHeight, configurable: true })
+    }
+  })
+
+  it('单页分组不渲染标题按钮，分组标题不带编号', async () => {
+    renderSignedIn()
+    await screen.findByRole('link', { name: '工作台' })
+    expect(screen.queryByRole('button', { name: '工作台' })).toBeNull()
+    const nav = document.querySelector<HTMLElement>('#business-navigation nav')!
+    expect(nav.textContent).not.toMatch(/0\d/)
+    expect(within(nav).getAllByRole('button', { expanded: true })).toHaveLength(5)
+  })
+
+  it('业务分组可折叠、记住偏好并支持键盘操作', async () => {
+    const view = renderSignedIn()
+    const heading = await screen.findByRole('button', { name: '文件与人员' })
+    expect(heading).toHaveAttribute('aria-expanded', 'true')
+    const link = screen.getByRole('link', { name: '受控文件' })
+    await userEvent.click(heading)
+    expect(heading).toHaveAttribute('aria-expanded', 'false')
+    expect(link).not.toBeVisible()
+    expect(JSON.parse(localStorage.getItem('qms.navigation.collapsedGroups')!)).toContain('nav.documents')
+    view.unmount()
+    renderSignedIn()
+    const restored = await screen.findByRole('button', { name: '文件与人员' })
+    expect(restored).toHaveAttribute('aria-expanded', 'false')
+    restored.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(restored).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('link', { name: '受控文件' })).toBeVisible()
+  })
+
   it('匿名状态展示登录表单', async () => {
     render(<App api={stubApi()} dataApi={stubDataApi()} objectsApi={stubObjectsApi()} storage={memoryStorage()} />)
 
@@ -196,11 +313,6 @@ describe('应用外壳', () => {
 })
 
 describe('业务导航与国际化', () => {
-  function renderSignedIn(objectsApi = stubObjectsApi(), dataApi = stubDataApi()) {
-    return render(<App api={stubApi()} dataApi={dataApi} objectsApi={objectsApi}
-      storage={memoryStorage({ 'qms.session.token': 'tok-restored' })} />)
-  }
-
   it('默认工作台保留主流程，业务菜单全部是可访问的独立链接', async () => {
     const api = stubDataApi()
     renderSignedIn(stubObjectsApi(), api)
@@ -212,6 +324,101 @@ describe('业务导航与国际化', () => {
     expect(await screen.findByRole('heading', { name: event.title })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: '未送达指令' })).not.toBeInTheDocument()
     expect(api.listOutboxMessages).not.toHaveBeenCalled()
+  })
+
+  it('侧栏可折叠、保留链接名称和路由，并记住偏好', async () => {
+    const view = renderSignedIn()
+    const toggle = await screen.findByRole('button', { name: '收起侧栏' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.click(toggle)
+    expect(screen.getByRole('button', { name: '展开侧栏' })).toHaveAttribute('aria-expanded', 'false')
+    expect(localStorage.getItem('qms.navigation.collapsed')).toBe('true')
+    const nav = screen.getByRole('navigation', { name: '业务导航' })
+    for (const item of navigation.flatMap((section) => section.items)) {
+      expect(within(nav).getByRole('link', { name: i18n.t(item.label) })).toBeInTheDocument()
+    }
+    await userEvent.click(within(nav).getByRole('link', { name: '来源同步' }))
+    expect(await screen.findByRole('heading', { level: 1, name: '来源同步' })).toBeInTheDocument()
+    expect(within(nav).getByRole('link', { name: '来源同步' })).toHaveAttribute('aria-current', 'page')
+    view.unmount()
+    renderSignedIn()
+    const restored = await screen.findByRole('button', { name: '展开侧栏' })
+    expect(restored).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(restored)
+    expect(screen.getByRole('button', { name: '收起侧栏' })).toHaveAttribute('aria-expanded', 'true')
+    expect(localStorage.getItem('qms.navigation.collapsed')).toBe('false')
+  })
+
+  it('折叠按钮支持键盘，中英文切换不重置侧栏状态', async () => {
+    renderSignedIn()
+    const toggle = await screen.findByRole('button', { name: '收起侧栏' })
+    toggle.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(screen.getByRole('button', { name: '展开侧栏' })).toHaveFocus()
+    await userEvent.selectOptions(screen.getByLabelText('语言'), 'en')
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('link', { name: 'Quality events' })).toBeInTheDocument()
+    screen.getByRole('button', { name: 'Expand sidebar' }).focus()
+    await userEvent.keyboard(' ')
+    expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('键盘导航引发侧栏滚动后名称提示仍可见，Escape 只关闭提示', async () => {
+    localStorage.setItem('qms.navigation.collapsed', 'true')
+    renderSignedIn()
+    const nav = await screen.findByRole('navigation', { name: '业务导航' })
+    const link = within(nav).getByRole('link', { name: '指令投递' })
+    await act(async () => { link.focus() })
+    expect(link).toHaveAttribute('data-tooltip-visible', 'true')
+    await act(async () => { nav.dispatchEvent(new Event('scroll')) })
+    expect(link).toHaveAttribute('data-tooltip-visible', 'true')
+    await userEvent.keyboard('{Escape}')
+    expect(link).toHaveAttribute('data-tooltip-visible', 'false')
+    expect(link).toHaveFocus()
+  })
+
+  it('主内容保持焦点时，Escape 也能关闭鼠标悬停的菜单名称', async () => {
+    localStorage.setItem('qms.navigation.collapsed', 'true')
+    renderSignedIn()
+    const heading = await screen.findByRole('heading', { level: 1, name: '工作台' })
+    heading.focus()
+    const link = screen.getByRole('link', { name: '质量事件' })
+    await userEvent.hover(link)
+    expect(link).toHaveAttribute('data-tooltip-visible', 'true')
+    await userEvent.keyboard('{Escape}')
+    expect(link).toHaveAttribute('data-tooltip-visible', 'false')
+    expect(heading).toHaveFocus()
+    heading.blur()
+    await userEvent.unhover(link)
+    await userEvent.hover(link)
+    expect(link).toHaveAttribute('data-tooltip-visible', 'true')
+    await userEvent.keyboard('{Escape}')
+    expect(link).toHaveAttribute('data-tooltip-visible', 'false')
+    expect(document.body).toHaveFocus()
+  })
+
+  it('选择移动菜单中的当前页后关闭菜单并聚焦主内容标题', async () => {
+    renderSignedIn()
+    const menu = await screen.findByRole('button', { name: '菜单' })
+    await userEvent.click(menu)
+    const link = screen.getByRole('link', { name: '工作台' })
+    link.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(menu).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('heading', { level: 1, name: '工作台' })).toHaveFocus()
+  })
+
+  it('侧栏折叠与移动菜单开合互不影响', async () => {
+    localStorage.setItem('qms.navigation.collapsed', 'true')
+    renderSignedIn()
+    const expand = await screen.findByRole('button', { name: '展开侧栏' })
+    const menu = screen.getByRole('button', { name: '菜单' })
+    await userEvent.click(menu)
+    expect(menu).toHaveAttribute('aria-expanded', 'true')
+    expect(expand).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(screen.getByRole('link', { name: '来源同步' }))
+    expect(menu).toHaveAttribute('aria-expanded', 'false')
+    expect(localStorage.getItem('qms.navigation.collapsed')).toBe('true')
   })
 
   it('从菜单进入指定对象页面，不再把所有对象放到主页', async () => {

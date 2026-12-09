@@ -26,8 +26,8 @@ const businessPages = [
 ] as const
 
 const groups = {
-  'zh-CN': ['工作台', '质量业务', '文件与人员', '质量保证', '供应链与追溯', '系统与集成'],
-  en: ['Workbench', 'Quality operations', 'Documents & people', 'Quality assurance', 'Supply chain & traceability', 'System & integrations'],
+  'zh-CN': ['质量业务', '文件与人员', '质量保证', '供应链与追溯', '系统与集成'],
+  en: ['Quality operations', 'Documents & people', 'Quality assurance', 'Supply chain & traceability', 'System & integrations'],
 }
 
 async function setLanguage(page: Page, language: 'zh-CN' | 'en'): Promise<void> {
@@ -112,6 +112,79 @@ for (const language of ['zh-CN', 'en'] as const) {
     expect(writes, 'Menu navigation must not create business records or run verification').toEqual([])
   })
 }
+
+test('业务分组可折叠、记住偏好，且不影响其他分组', async ({ page }) => {
+  await loginAs(page)
+  const toggle = page.getByRole('button', { name: /^(菜单|Menu)$/ })
+  const openMenuIfMobile = async () => {
+    if (await toggle.isVisible() && await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+  }
+  await openMenuIfMobile()
+  const heading = page.getByRole('button', { name: '文件与人员', exact: true })
+  await expect(heading).toHaveAttribute('aria-expanded', 'true')
+  await heading.click()
+  await expect(heading).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByRole('link', { name: '受控文件', exact: true })).toBeHidden()
+  await expect(page.getByRole('link', { name: '培训记录', exact: true })).toBeHidden()
+  await expect(page.getByRole('link', { name: '质量事件', exact: true })).toBeVisible()
+  await expectNoHorizontalOverflow(page)
+  await page.reload()
+  await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+  await openMenuIfMobile()
+  await expect(heading).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByRole('link', { name: '受控文件', exact: true })).toBeHidden()
+  await heading.click()
+  await expect(heading).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByRole('link', { name: '受控文件', exact: true })).toBeVisible()
+})
+
+test('暖白青绿主题的小字和菜单保持足够对比度', async ({ page }, testInfo) => {
+  await loginAs(page)
+  await openBusinessPage(page, '变更控制')
+  await setLanguage(page, 'en')
+  const menu = page.getByRole('button', { name: 'Menu', exact: true })
+  if (await menu.isVisible()) await menu.click()
+  const contrasts = await page.evaluate(() => {
+    const luminance = (color: string) => {
+      const channels = color.match(/[\d.]+/g)!.slice(0, 3).map(Number)
+        .map((channel) => channel / 255)
+        .map((channel) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4)
+      return channels[0]! * 0.2126 + channels[1]! * 0.7152 + channels[2]! * 0.0722
+    }
+    return ([
+      ['.eyebrow', 'body'],
+      ['.navigation-heading > span:first-child', '#business-navigation'],
+      ['.brand-mark', '.brand-mark'],
+      ['.navigation-group a.active', '.navigation-group a.active'],
+    ] as const).map(([foreground, background]) => {
+      const text = getComputedStyle(document.querySelector(foreground)!).color
+      const surface = getComputedStyle(document.querySelector(background)!).backgroundColor
+      const a = luminance(text)
+      const b = luminance(surface)
+      return { foreground, text, surface, ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) }
+    })
+  })
+  for (const contrast of contrasts) {
+    expect(contrast.ratio, JSON.stringify(contrast)).toBeGreaterThanOrEqual(4.5)
+  }
+  await expectNoHorizontalOverflow(page)
+  await page.screenshot({ path: testInfo.outputPath('theme-contrast.png') })
+})
+
+test('窗口高度缩小时折叠菜单提示重新回到屏幕内', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await loginAs(page)
+  await page.getByRole('button', { name: '收起侧栏', exact: true }).click()
+  const link = page.getByRole('link', { name: '指令投递', exact: true })
+  await link.focus()
+  const label = link.locator('.navigation-label')
+  await expect(label).toBeVisible()
+  await page.setViewportSize({ width: 1280, height: 500 })
+  await expect.poll(() => label.evaluate((element) => {
+    const bounds = element.getBoundingClientRect()
+    return bounds.top >= 7 && bounds.bottom <= innerHeight - 7
+  })).toBe(true)
+})
 
 test('14 类对象均可直达：质量事件和召回记录也绑定到指定契约', async ({ page }) => {
   await loginAs(page)
@@ -210,4 +283,274 @@ test('393px 菜单选择后关闭，Escape 关闭并恢复焦点，中英文无�
     await expect(page.locator('.objects-section .object-contract-description')).toBeVisible()
     await expectNoHorizontalOverflow(page)
   }
+})
+
+// Force desktop geometry in both projects; retain the mobile project's input emulation.
+test('桌面键盘折叠侧栏：图标导航、提示消除和独立滚动', async ({ page }, testInfo) => {
+  test.setTimeout(60_000)
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await loginAs(page)
+  await setLanguage(page, 'zh-CN')
+  await expectWorkbenchReady(page)
+  const sidebar = page.locator('#business-navigation')
+  const navigation = sidebar.getByRole('navigation', { name: '业务导航', exact: true })
+  const toggle = sidebar.getByRole('button', { name: /^(收起侧栏|展开侧栏)$/ })
+  const main = page.locator('#main-content')
+  await expect(toggle).toHaveAccessibleName('收起侧栏')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expect.poll(() => sidebar.evaluate((element) => element.getBoundingClientRect().width)).toBeCloseTo(248, 0)
+  const expandedMainWidth = await main.evaluate((element) => element.getBoundingClientRect().width)
+
+  await toggle.focus()
+  await toggle.press('Enter')
+  await expect(toggle).toBeFocused()
+  await expect(toggle).toHaveAccessibleName('展开侧栏')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect.poll(() => sidebar.evaluate((element) => element.getBoundingClientRect().width)).toBeCloseTo(76, 0)
+  await expect.poll(async () => (await main.evaluate((element) => element.getBoundingClientRect().width)) - expandedMainWidth).toBeCloseTo(172, 0)
+  await expect(navigation.getByRole('link')).toHaveCount(19)
+  for (const destination of businessPages) {
+    const link = navigation.getByRole('link', { name: destination.zh, exact: true })
+    await expect(link).toHaveAccessibleName(destination.zh)
+    await expect(link).toHaveAttribute('href', `#${destination.path}`)
+    await expect(link).toBeVisible()
+    await expect(link.locator('svg')).toHaveCount(1)
+    await expect(link.locator('svg')).toBeVisible()
+    await expect(link.locator('svg')).toHaveAttribute('aria-hidden', 'true')
+    await expect(link.locator('.navigation-label')).toBeHidden()
+  }
+  const workbench = navigation.getByRole('link', { name: '工作台', exact: true })
+  const label = workbench.locator('.navigation-label')
+  await expect(workbench).toHaveAttribute('aria-current', 'page')
+  // The visible text is a fixed label, not an element with role="tooltip".
+  await workbench.hover()
+  await expect(label).toBeVisible()
+  await expect(label).toHaveText('工作台')
+  await expect(label).toHaveCSS('position', 'fixed')
+  await expect(label).toBeInViewport()
+  await page.keyboard.press('Escape')
+  await expect(label).toBeHidden()
+  await expect(toggle).toBeFocused()
+  await page.mouse.move(1100, 120)
+  await toggle.press('Tab')
+  await expect(workbench).toBeFocused()
+  await expect(label).toBeVisible()
+  await workbench.press('Escape')
+  await expect(label).toBeHidden()
+  await expect(workbench).toBeFocused()
+  const heading = page.getByRole('heading', { level: 1 })
+  await heading.focus()
+  await page.mouse.move(1100, 120)
+  await workbench.hover()
+  await expect(label).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(label).toBeHidden()
+  await expect(heading).toBeFocused()
+  await heading.evaluate((element) => element.blur())
+  await page.mouse.move(1100, 120)
+  await workbench.hover()
+  await expect(label).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(label).toBeHidden()
+
+  for (const path of ['/events', '/objects/ChangeControl', '/', '/system/outbox']) {
+    const destination = businessPages.find((item) => item.path === path)!
+    await openBusinessPage(page, destination.zh)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(destination.zh)
+    await expect(navigation.locator('a[aria-current="page"]')).toHaveCount(1)
+    await expect(navigation.getByRole('link', { name: destination.zh, exact: true })).toHaveAttribute('aria-current', 'page')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  }
+  await navigation.evaluate((element) => { element.scrollTop = 0 })
+  const lastLink = navigation.getByRole('link', { name: '指令投递', exact: true })
+  await lastLink.focus()
+  await expect(lastLink).toBeInViewport()
+  await expect(lastLink.locator('.navigation-label')).toBeVisible()
+  await expect(lastLink.locator('.navigation-label')).toBeInViewport()
+  await lastLink.press('Escape')
+  await expect(lastLink.locator('.navigation-label')).toBeHidden()
+  await heading.focus()
+  await navigation.evaluate((element) => { element.scrollTop = 0 })
+  const toolbarTop = await toggle.evaluate((element) => element.getBoundingClientRect().top)
+  const documentScroll = await page.evaluate(() => window.scrollY)
+  await navigation.evaluate((element) => { element.scrollTop = element.scrollHeight })
+  await expect.poll(() => navigation.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+  await expect.poll(() => navigation.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThanOrEqual(1)
+  await expect(navigation.getByRole('link', { name: '指令投递', exact: true })).toBeInViewport()
+  await expect(toggle).toBeVisible()
+  await expect(toggle).toBeInViewport()
+  await expect.poll(() => toggle.evaluate((element) => element.getBoundingClientRect().top)).toBeCloseTo(toolbarTop, 0)
+  expect(await page.evaluate(() => window.scrollY)).toBe(documentScroll)
+  await expectNoHorizontalOverflow(page)
+  await page.screenshot({ path: testInfo.outputPath('sidebar-collapsed-desktop.png') })
+})
+
+test('折叠侧栏切换语言与展开不丢草稿，刷新保留侧栏偏好和路由', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await loginAs(page)
+  await setLanguage(page, 'zh-CN')
+  const writes: string[] = []
+  page.on('request', (request) => {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) {
+      writes.push(`${request.method()} ${new URL(request.url()).pathname}`)
+    }
+  })
+  await page.getByRole('button', { name: '收起侧栏', exact: true }).click()
+  await expect(page.getByRole('button', { name: '展开侧栏', exact: true })).toHaveAttribute('aria-expanded', 'false')
+  await openBusinessPage(page, '变更控制')
+  const title = '折叠侧栏验收专用未提交标题'
+  await page.getByLabel('标题', { exact: true }).fill(title)
+  await page.getByLabel('变更类型', { exact: true }).fill('PROCESS')
+
+  for (const language of ['en', 'zh-CN', 'en'] as const) {
+    await setLanguage(page, language)
+    const titleInput = page.getByLabel(language === 'en' ? 'Title' : '标题', { exact: true })
+    const typeInput = page.getByLabel(language === 'en' ? 'Change type' : '变更类型', { exact: true })
+    const expand = page.getByRole('button', { name: language === 'en' ? 'Expand sidebar' : '展开侧栏', exact: true })
+    const collapse = page.getByRole('button', { name: language === 'en' ? 'Collapse sidebar' : '收起侧栏', exact: true })
+    await expect(page).toHaveURL(/#\/objects\/ChangeControl$/)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(language === 'en' ? 'Change control' : '变更控制')
+    await expect(expand).toHaveAttribute('aria-expanded', 'false')
+    await expect(titleInput).toHaveValue(title)
+    await expect(typeInput).toHaveValue('PROCESS')
+    await expand.click()
+    await expect(collapse).toHaveAttribute('aria-expanded', 'true')
+    await expect(titleInput).toHaveValue(title)
+    await expect(typeInput).toHaveValue('PROCESS')
+    await collapse.click()
+    await expect(expand).toHaveAttribute('aria-expanded', 'false')
+    await expect(titleInput).toHaveValue(title)
+    await expect(typeInput).toHaveValue('PROCESS')
+  }
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('qms.navigation.collapsed'))).toBe('true')
+  // Only the navigation preference, locale and route persist; no draft is submitted.
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  await expect(page.getByRole('combobox', { name: 'Language', exact: true })).toHaveValue('en')
+  await expect(page).toHaveURL(/#\/objects\/ChangeControl$/)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Change control')
+  await expect(page.getByRole('button', { name: 'Expand sidebar', exact: true })).toHaveAttribute('aria-expanded', 'false')
+  await expect.poll(() => page.locator('#business-navigation').evaluate((element) => element.getBoundingClientRect().width)).toBeCloseTo(76, 0)
+  await expect(page.locator('#business-navigation').getByRole('link', { name: 'Change control', exact: true })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByLabel('Title', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('qms.navigation.collapsed'))).toBe('true')
+  await expectNoHorizontalOverflow(page)
+  expect(writes, 'Sidebar, locale and reload interactions must not submit business writes').toEqual([])
+})
+
+test('折叠桌面切到393px：移动菜单文字完整且不改变桌面偏好', async ({ page }, testInfo) => {
+  test.setTimeout(60_000)
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await loginAs(page)
+  await setLanguage(page, 'zh-CN')
+  await page.getByRole('button', { name: '收起侧栏', exact: true }).click()
+  const sidebar = page.locator('#business-navigation')
+  await expect.poll(() => sidebar.evaluate((element) => element.getBoundingClientRect().width)).toBeCloseTo(76, 0)
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('qms.navigation.collapsed'))).toBe('true')
+  await page.setViewportSize({ width: 393, height: 851 })
+
+  for (const language of ['zh-CN', 'en'] as const) {
+    await setLanguage(page, language)
+    const menu = page.getByRole('button', { name: language === 'en' ? 'Menu' : '菜单', exact: true })
+    const navigation = page.getByRole('navigation', { name: language === 'en' ? 'Business navigation' : '业务导航', exact: true })
+    await expect(menu).toBeVisible()
+    await expect(menu).toHaveAttribute('aria-expanded', 'false')
+    await expect(sidebar).toBeHidden()
+    await expect(navigation).toBeHidden()
+    await expectNoHorizontalOverflow(page)
+    await menu.click()
+    await expect(menu).toHaveAttribute('aria-expanded', 'true')
+    await expect(sidebar).toBeVisible()
+    await expect(navigation).toBeVisible()
+    await expect(sidebar.locator('.sidebar-toggle')).toBeHidden()
+    await expect(navigation.getByRole('link')).toHaveCount(19)
+    for (const destination of businessPages) {
+      const name = language === 'en' ? destination.en : destination.zh
+      const link = navigation.getByRole('link', { name, exact: true })
+      await expect(link).toHaveAccessibleName(name)
+      await expect(link.locator('.navigation-label')).toBeVisible()
+      await expect(link.locator('.navigation-label')).toHaveText(name)
+      await expect(link.locator('.navigation-label')).toHaveCSS('position', 'static')
+    }
+    await expectNoHorizontalOverflow(page)
+    const workbench = navigation.getByRole('link', { name: language === 'en' ? 'Workbench' : '工作台', exact: true })
+    await workbench.focus()
+    await workbench.press('Escape')
+    await expect(navigation).toBeHidden()
+    await expect(menu).toHaveAttribute('aria-expanded', 'false')
+    await expect(menu).toBeFocused()
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('qms.navigation.collapsed'))).toBe('true')
+    await menu.click()
+    const currentLink = navigation.locator('a[aria-current="page"]')
+    await currentLink.focus()
+    await currentLink.press('Enter')
+    await expect(sidebar).toBeHidden()
+    await expect(page.getByRole('heading', { level: 1 })).toBeFocused()
+    await menu.click()
+    await expect(navigation).toBeVisible()
+    if (language === 'en') {
+      await page.screenshot({ path: testInfo.outputPath('sidebar-mobile-expanded.png') })
+    }
+    const destination = language === 'en' ? 'Change control' : '变更控制'
+    await openBusinessPage(page, destination)
+    await expect(page).toHaveURL(/#\/objects\/ChangeControl$/)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(destination)
+    await expect(menu).toHaveAttribute('aria-expanded', 'false')
+    await expect(sidebar).toBeHidden()
+    await expectNoHorizontalOverflow(page)
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('qms.navigation.collapsed'))).toBe('true')
+  }
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await expect(page.getByRole('button', { name: 'Menu', exact: true })).toBeHidden()
+  await expect(sidebar).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Expand sidebar', exact: true })).toHaveAttribute('aria-expanded', 'false')
+  await expect.poll(() => sidebar.evaluate((element) => element.getBoundingClientRect().width)).toBeCloseTo(76, 0)
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('qms.navigation.collapsed'))).toBe('true')
+  await expect(sidebar.getByRole('link', { name: 'Change control', exact: true })).toHaveAttribute('aria-current', 'page')
+  await expect(sidebar.locator('.navigation-label:visible')).toHaveCount(0)
+  await expectNoHorizontalOverflow(page)
+})
+
+test('双倍文字下顶部栏不遮挡侧栏，多行菜单提示不越过屏幕边缘', async ({ page }, testInfo) => {
+  test.setTimeout(60_000)
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await loginAs(page)
+  await openBusinessPage(page, '变更控制')
+  await page.getByLabel('标题', { exact: true }).waitFor()
+  await page.addStyleTag({ content: 'html { font-size: 32px !important; }' })
+  const sidebar = page.locator('#business-navigation')
+  const toggle = sidebar.locator('.sidebar-toggle')
+
+  for (const width of [1280, 768]) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const language of ['zh-CN', 'en'] as const) {
+      await setLanguage(page, language)
+      for (const collapsed of [false, true]) {
+        if ((await toggle.getAttribute('aria-expanded') === 'false') !== collapsed) await toggle.click()
+        await page.evaluate(() => window.scrollTo(0, 600))
+        await expect.poll(() => page.evaluate(() => {
+          const header = document.querySelector('.workbench-header')!.getBoundingClientRect()
+          const sidebar = document.querySelector('#business-navigation')!.getBoundingClientRect()
+          const toggle = document.querySelector('.sidebar-toggle')!
+          const control = toggle.getBoundingClientRect()
+          return sidebar.top >= header.bottom - 1 && sidebar.bottom <= innerHeight + 1 &&
+            toggle.contains(document.elementFromPoint(control.x + control.width / 2, control.y + control.height / 2))
+        })).toBe(true)
+        await expectNoHorizontalOverflow(page)
+        if (!collapsed) continue
+        for (const name of language === 'en' ? ['Workbench', 'Command delivery'] : ['工作台', '指令投递']) {
+          const link = sidebar.getByRole('link', { name, exact: true })
+          await link.focus()
+          const label = link.locator('.navigation-label')
+          await expect(label).toBeVisible()
+          await expect.poll(() => label.evaluate((element) => {
+            const bounds = element.getBoundingClientRect()
+            return bounds.top >= 7 && bounds.bottom <= innerHeight - 7
+          })).toBe(true)
+        }
+      }
+    }
+  }
+  await page.screenshot({ path: testInfo.outputPath('sidebar-double-text.png') })
 })

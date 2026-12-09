@@ -11,6 +11,7 @@ import {
   isoOffsetDays,
   loginApi,
   must,
+  recordSimulatedDelivery,
   sourceEvidenceRef,
   uniqueRef,
 } from './support/api'
@@ -27,6 +28,7 @@ async function heldEvent(prefix: string): Promise<{
   eventId: string
   actionId: string
   commandId: string
+  outboxId: string
 }> {
   const lims = await createSourceRecord({
     sourceSystem: 'LIMS',
@@ -64,6 +66,7 @@ async function heldEvent(prefix: string): Promise<{
     eventId: String(event.id),
     actionId: String(held.id),
     commandId: String(held.command_id),
+    outboxId: String(held.outbox_message_id),
   }
 }
 
@@ -86,7 +89,7 @@ function ackBody(
 
 test('源系统拒绝回执即失败，且失败必须阻断结案', async () => {
   const qa = await loginApi(QA)
-  const { sourceId, eventId, actionId, commandId } = await heldEvent('E2E 回执被拒绝')
+  const { sourceId, eventId, actionId, commandId, outboxId } = await heldEvent('E2E 回执被拒绝')
 
   const rejected = must(
     await call('POST', `/api/v1/containment-actions/${actionId}/source-ack`, {
@@ -103,11 +106,14 @@ test('源系统拒绝回执即失败，且失败必须阻断结案', async () =>
     event.closure_assessment as { blockers: Array<{ code: string }> }
   ).blockers.map((blocker) => blocker.code)
   expect(blockers).toContain('CONTAINMENT_FAILED')
+
+  const delivered = await recordSimulatedDelivery(qa.token, outboxId)
+  expect(delivered.status).toBe('PUBLISHED')
 })
 
 test('重复回执只生效一次，已核实的冻结不会被改口降级', async () => {
   const qa = await loginApi(QA)
-  const { sourceId, actionId, commandId } = await heldEvent('E2E 重复回执')
+  const { sourceId, actionId, commandId, outboxId } = await heldEvent('E2E 重复回执')
   const sourceToken = SOURCE_TOKEN
 
   const key = uniqueRef('ACK')
@@ -152,4 +158,7 @@ test('重复回执只生效一次，已核实的冻结不会被改口降级', as
   )
   const action = listed.items.find((item) => String(item.id) === actionId)
   expect(action?.status).toBe('VERIFIED')
+
+  const delivered = await recordSimulatedDelivery(qa.token, outboxId)
+  expect(delivered.status).toBe('PUBLISHED')
 })

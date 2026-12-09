@@ -8,7 +8,18 @@ import { randomUUID } from 'node:crypto'
  * UI in the specs.
  */
 
-export const apiBaseUrl = (process.env.E2E_API_BASE_URL ?? 'http://127.0.0.1:8080').replace(/\/$/, '')
+function validateApiBaseUrl(value: string): string {
+  // Keep standalone helpers fail-closed even without the Playwright config.
+  const match = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):([0-9]{1,5})\/?$/.exec(value)
+  const host = match?.[1]
+  const port = Number(match?.[2])
+  if (!host || match?.[0] !== value || port < 1 || port > 65535 || port === 8080) {
+    throw new Error('E2E_API_BASE_URL must be a local HTTP root URL with an explicit port (1-65535, excluding 8080), without credentials, query or hash')
+  }
+  return `http://${host}:${port}`
+}
+
+export const apiBaseUrl = validateApiBaseUrl(process.env.E2E_API_BASE_URL ?? 'http://127.0.0.1:8081')
 
 export const AGENT_TOKEN = process.env.QMS_AGENT_TOKEN ?? ''
 export const SOURCE_TOKEN = process.env.QMS_SOURCE_TOKEN ?? ''
@@ -90,6 +101,13 @@ export function must<T>(result: ApiResult<T>, expected: number, label: string): 
     )
   }
   return result.body
+}
+
+export async function recordSimulatedDelivery(token: string, outboxId: string): Promise<Record<string, unknown>> {
+  return must(await call('POST', `/api/v1/outbox/${outboxId}/delivery-attempt`, {
+    token,
+    body: { outcome: 'DELIVERED', detail: 'E2E 模拟连接器投递；不代表实际状态已核实', dry_run: false },
+  }), 200, 'record simulated delivery')
 }
 
 export function errorCode(body: unknown): string {

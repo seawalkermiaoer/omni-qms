@@ -47,7 +47,7 @@ async function pendingHold(token: string): Promise<{
       event_id: String(event.id),
       action_type: 'LOT_HOLD',
       hold_reason: 'MICROBIOLOGICAL',
-      target_source_system: 'WMS',
+      target_source_system: uniqueRef('E2E-FALLBACK'),
       target_ref: 'LOT-2026-0001',
       target_version: '1',
       authorization_basis: { kind: 'HUMAN_DECISION', reference: 'QA-DECISION-0001' },
@@ -58,6 +58,13 @@ async function pendingHold(token: string): Promise<{
     },
   })
   const action = must(created, 201, 'hold command')
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    const delivery = must(await call('POST', `/api/v1/outbox/${action.outbox_message_id}/delivery-attempt`, {
+      token,
+      body: { outcome: 'FAILED', detail: 'E2E 模拟持续断网，指令未送达', dry_run: false },
+    }), 200, 'record simulated outage')
+    expect(delivery.status).toBe(attempt === 5 ? 'DEAD_LETTER' : 'PENDING')
+  }
   return { actionId: String(action.id), evidenceId: String(lims.id), title }
 }
 

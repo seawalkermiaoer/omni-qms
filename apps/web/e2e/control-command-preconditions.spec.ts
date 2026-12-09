@@ -11,6 +11,7 @@ import {
   listAuditEntries,
   loginApi,
   must,
+  recordSimulatedDelivery,
   sourceEvidenceRef,
   uniqueRef,
 } from './support/api'
@@ -20,6 +21,8 @@ import { loginAs, openEvent } from './support/ui'
  * 控制命令前置条件：唯一 ID、目标与版本、授权依据、截止时间；回执必须针对
  * 命令所依据的目标版本；过期的命令不再投递，也不再重放。
  */
+
+const SYSTEM = 'WMS'
 
 async function eventFromLims(prefix: string): Promise<{
   sourceId: string
@@ -45,7 +48,7 @@ function commandBody(eventId: string, targetRef: string): Record<string, unknown
     event_id: eventId,
     action_type: 'LOT_HOLD',
     hold_reason: 'MICROBIOLOGICAL',
-    target_source_system: 'WMS',
+    target_source_system: SYSTEM,
     target_ref: targetRef,
     target_version: '1',
     authorization_basis: { kind: 'HUMAN_DECISION', reference: 'QA-DECISION-0001' },
@@ -125,6 +128,9 @@ test('控制命令前置条件：唯一 ID、目标版本、授权依据与截�
   const payload = entry?.payload as Record<string, unknown>
   expect(payload?.target_version).toBe('1')
   expect((payload?.authorization_basis as Record<string, unknown>)?.kind).toBe('HUMAN_DECISION')
+
+  const delivered = await recordSimulatedDelivery(qa.token, String(action.outbox_message_id))
+  expect(delivered.status).toBe('PUBLISHED')
 })
 
 test('回执必须针对命令所依据的目标版本；过期的命令不再投递也不再重放', async () => {
@@ -141,6 +147,7 @@ test('回执必须针对命令所依据的目标版本；过期的命令不再�
   const commandId = String(action.command_id)
 
   const moved = await ackContainment({
+    sourceSystem: SYSTEM,
     actionId,
     commandId,
     targetVersion: '2',
@@ -152,6 +159,7 @@ test('回执必须针对命令所依据的目标版本；过期的命令不再�
   expect(errorCode(moved.body)).toBe('COMMAND_TARGET_VERSION_MISMATCH')
 
   const acked = await ackContainment({
+    sourceSystem: SYSTEM,
     actionId,
     commandId,
     targetVersion: '1',
@@ -190,6 +198,9 @@ test('回执必须针对命令所依据的目标版本；过期的命令不再�
   })
   expect(retried.status).toBe(409)
   expect(errorCode(retried.body)).toBe('OUTBOX_EXPIRED')
+
+  const delivered = await recordSimulatedDelivery(qa.token, String(action.outbox_message_id))
+  expect(delivered.status).toBe('PUBLISHED')
 })
 
 test('界面发起围堵必须填写目标版本与授权依据', async ({ page }) => {
@@ -200,7 +211,7 @@ test('界面发起围堵必须填写目标版本与授权依据', async ({ page 
 
   const form = page.locator('.containment-form')
   await form.getByLabel('围堵原因').fill('MICROBIOLOGICAL')
-  await form.getByLabel('目标系统').fill('WMS')
+  await form.getByLabel('目标系统').fill(SYSTEM)
   await form.getByLabel('目标对象').fill('LOT-2026-0001')
   await form.getByLabel('数量', { exact: true }).fill('100')
   await form.getByLabel('截止时间').fill(isoOffsetDays(30))
@@ -214,7 +225,19 @@ test('界面发起围堵必须填写目标版本与授权依据', async ({ page 
 
   await form.getByLabel('授权依据种类').selectOption('HUMAN_DECISION')
   await form.getByLabel('授权依据', { exact: true }).fill('QA-DECISION-0001')
+  const responsePromise = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/api/v1/containment-actions' &&
+      response.status() === 201,
+  )
   await form.getByRole('button', { name: '发起围堵' }).click()
+  const response = await responsePromise
+  const action: Record<string, unknown> = await response.json()
 
   await expect(page.getByText('LOT_HOLD LOT-2026-0001')).toBeVisible()
+
+  const qa = await loginApi(QA)
+  const delivered = await recordSimulatedDelivery(qa.token, String(action.outbox_message_id))
+  expect(delivered.status).toBe('PUBLISHED')
 })

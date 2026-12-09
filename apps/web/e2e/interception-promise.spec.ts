@@ -12,6 +12,7 @@ import {
   listAuditEntries,
   loginApi,
   must,
+  recordSimulatedDelivery,
   sourceEvidenceRef,
   uniqueRef,
 } from './support/api'
@@ -23,10 +24,7 @@ import {
  */
 
 const SYSTEM = 'WMS'
-// No spec ever registers an interception capability for TMS, and no outbox
-// worker consumes it, so it stays undeclared and its command stays pending
-// across both Playwright projects that share one database.
-const UNDECLARED_SYSTEM = 'TMS'
+const UNDECLARED_SYSTEM = uniqueRef('E2E-UNDECLARED')
 
 interface InterceptionBody {
   source_system: string
@@ -143,6 +141,8 @@ test('未登记拦截能力的源系统不得承诺阻止出货', async () => {
 
   const actions = (await listAuditEntries(qa.token)).map((entry) => String(entry.action))
   expect(actions).toContain('SECURITY_INTERCEPTION_PROMISE_REJECTED')
+  expect((await recordSimulatedDelivery(qa.token, String(held.outbox_message_id))).status).toBe('PUBLISHED')
+  expect((await readInterception(qa.token, UNDECLARED_SYSTEM)).may_promise_blocked).toBe(false)
 })
 
 test('只有人才能登记源系统的拦截能力', async () => {
@@ -231,6 +231,7 @@ test('原子能力必须有冻结与发运竞争测试证据才可承诺', async
 
   const actions = (await listAuditEntries(qa.token)).map((entry) => String(entry.action))
   expect(actions).toContain('SOURCE_INTERCEPTION_SET')
+  expect((await recordSimulatedDelivery(qa.token, String(held.outbox_message_id))).status).toBe('PUBLISHED')
 })
 
 test('回执核实实际状态，但永远不能制造出货承诺', async () => {
@@ -262,4 +263,5 @@ test('回执核实实际状态，但永远不能制造出货承诺', async () =>
   )
   expect(acked.status).toBe('VERIFIED')
   expect(acked.shipment_block_promised).toBe(false)
+  expect((await recordSimulatedDelivery(qa.token, String(held.outbox_message_id))).status).toBe('PUBLISHED')
 })

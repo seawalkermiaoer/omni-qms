@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { QueryClient, QueryClientProvider, useMutation, useQueryClient } from '@tanstack/react-query'
 import { HashRouter, Link, NavLink, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import { LoginForm, type LoginCredentials } from '@/features/auth/LoginForm'
@@ -12,7 +12,7 @@ import { AutoOqPanel } from '@/features/autooq/AutoOqPanel'
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary'
 import { SessionProvider, useSession } from '@/shared/auth/session'
 import { i18n, LOCALE_STORAGE_KEY, translateError, useTranslation } from '@/shared/i18n'
-import { navigation, objectTypes } from '@/shared/navigation'
+import { navigation, objectTypes, NAVIGATION_COLLAPSED_KEY, NAVIGATION_COLLAPSED_GROUPS_KEY } from '@/shared/navigation'
 import type { QmsApi } from '@/shared/api/qms'
 import type { QmsDataApi } from '@/shared/api/data'
 import type { ObjectsApi } from '@/shared/api/objects'
@@ -114,6 +114,32 @@ function ApplicationShell({ dataApi, objectsApi }: { dataApi: QmsDataApi; object
   const queryClient = useQueryClient()
   const location = useLocation()
   const [menuOpen, setMenuOpen] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem(NAVIGATION_COLLAPSED_KEY) === 'true')
+  const [collapsedGroups, setCollapsedGroups] = useState<string[]>(() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(NAVIGATION_COLLAPSED_GROUPS_KEY) ?? '[]')
+      return Array.isArray(saved) ? saved.filter((label): label is string => typeof label === 'string') : []
+    } catch {
+      return []
+    }
+  })
+  const toggleGroup = (label: string) => {
+    setCollapsedGroups((current) => {
+      const next = current.includes(label) ? current.filter((item) => item !== label) : [...current, label]
+      localStorage.setItem(NAVIGATION_COLLAPSED_GROUPS_KEY, JSON.stringify(next))
+      return next
+    })
+  }
+  const [navigationTooltip, setNavigationTooltip] = useState<{ path: string; top: number } | null>(null)
+  const showNavigationLabel = (path: string, link: HTMLAnchorElement) => {
+    if (!sidebarCollapsed) return
+    const rect = link.getBoundingClientRect()
+    const label = link.querySelector<HTMLElement>('.navigation-label')!
+    const edge = label.getBoundingClientRect().height / 2 + 8
+    setNavigationTooltip({ path, top: Math.max(edge, Math.min(window.innerHeight - edge, rect.top + rect.height / 2)) })
+  }
+  const shellRef = useRef<HTMLDivElement>(null)
+  const headerRef = useRef<HTMLElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const menuRef = useRef<HTMLButtonElement>(null)
   const group = navigation.find((section) => section.items.some((item) => item.path === location.pathname))
@@ -122,19 +148,54 @@ function ApplicationShell({ dataApi, objectsApi }: { dataApi: QmsDataApi; object
   const knownObject = objectTypes.some((name) => name === objectName)
   const title = t(active?.label ?? (knownObject ? `objectTypes.${objectName}` : 'app.notFound'))
 
+  useLayoutEffect(() => {
+    const header = headerRef.current!
+    const update = () => {
+      shellRef.current?.style.setProperty('--header-height', `${header.getBoundingClientRect().height}px`)
+      setNavigationTooltip(null)
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(header)
+    return () => observer.disconnect()
+  }, [])
+
   useEffect(() => {
     headingRef.current?.focus({ preventScroll: true })
   }, [location.pathname])
 
+  useEffect(() => {
+    if (navigationTooltip === null) return
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setNavigationTooltip(null)
+    }
+    const reposition = () => {
+      const link = document.querySelector<HTMLAnchorElement>('#business-navigation a[data-tooltip-visible="true"]')
+      if (link) showNavigationLabel(navigationTooltip.path, link)
+      else setNavigationTooltip(null)
+    }
+    document.addEventListener('keydown', dismiss)
+    window.addEventListener('resize', reposition)
+    return () => {
+      document.removeEventListener('keydown', dismiss)
+      window.removeEventListener('resize', reposition)
+    }
+  }, [navigationTooltip])
+
   if (actor === null) return null
 
   return (
-    <div className="workbench">
+    <div ref={shellRef} className="workbench" onKeyDown={(event) => {
+      if (event.key === 'Escape' && menuOpen) {
+        setMenuOpen(false)
+        menuRef.current?.focus()
+      }
+    }}>
       <a className="skip-link" href="#main-content" onClick={(event) => {
         event.preventDefault()
         document.getElementById('main-content')?.focus()
       }}>{t('app.skip')}</a>
-      <header className="workbench-header">
+      <header ref={headerRef} className="workbench-header">
         <button ref={menuRef} className="menu-toggle" type="button" aria-expanded={menuOpen} aria-controls="business-navigation" onClick={() => setMenuOpen(!menuOpen)}>
           <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
           {t('app.menu')}
@@ -150,19 +211,56 @@ function ApplicationShell({ dataApi, objectsApi }: { dataApi: QmsDataApi; object
           <button className="logout-button" type="button" onClick={() => { logout(); queryClient.clear() }}>{t('app.logout')}</button>
         </div>
       </header>
-      <div className="application-layout">
-        <aside className={`application-sidebar${menuOpen ? ' is-open' : ''}`} id="business-navigation" onKeyDown={(event) => {
-          if (event.key === 'Escape') { setMenuOpen(false); menuRef.current?.focus() }
-        }}>
-          <nav aria-label={t('app.navigation')}>
+      <div className={`application-layout${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
+        <aside className={`application-sidebar${menuOpen ? ' is-open' : ''}`} id="business-navigation">
+          <div className="sidebar-toolbar">
+            <span>{t('app.navigation')}</span>
+            <button className="sidebar-toggle" type="button" aria-expanded={!sidebarCollapsed}
+              aria-controls="business-navigation" aria-label={t(sidebarCollapsed ? 'app.expandSidebar' : 'app.collapseSidebar')}
+              title={t(sidebarCollapsed ? 'app.expandSidebar' : 'app.collapseSidebar')}
+              onClick={() => {
+                const collapsed = !sidebarCollapsed
+                setSidebarCollapsed(collapsed)
+                setNavigationTooltip(null)
+                localStorage.setItem(NAVIGATION_COLLAPSED_KEY, String(collapsed))
+              }}>
+              <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" />
+                <path d={sidebarCollapsed ? 'm13 9 3 3-3 3' : 'm16 9-3 3 3 3'} />
+              </svg>
+            </button>
+          </div>
+          <nav aria-label={t('app.navigation')} onScroll={(event) => {
+            const focused = event.currentTarget.querySelector<HTMLAnchorElement>('a:focus')
+            if (navigationTooltip && focused) showNavigationLabel(focused.hash.slice(1), focused)
+            else setNavigationTooltip(null)
+          }}>
             {navigation.map((section, index) => (
               <div className="navigation-group" key={section.label}>
-                <p className="navigation-heading"><span aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>{t(section.label)}</p>
-                <ul>{section.items.map((item) => (
+                {section.items.length > 1 && (
+                  <button type="button" className="navigation-heading"
+                    aria-expanded={!collapsedGroups.includes(section.label)}
+                    aria-controls={`navigation-group-${index}`} aria-label={t(section.label)}
+                    onClick={() => toggleGroup(section.label)}>
+                    <span className="navigation-group-label">{t(section.label)}</span>
+                    <svg className="navigation-chevron" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>
+                  </button>
+                )}
+                <ul id={`navigation-group-${index}`} hidden={collapsedGroups.includes(section.label)}>{section.items.map((item) => (
                   <li key={item.path}>
-                    <NavLink to={item.path} end onClick={() => setMenuOpen(false)}>
-                      <span className="navigation-indicator" aria-hidden="true" />
-                      {t(item.label)}
+                    <NavLink to={item.path} end aria-label={t(item.label)}
+                      data-tooltip-visible={navigationTooltip?.path === item.path}
+                      onMouseEnter={(event) => showNavigationLabel(item.path, event.currentTarget)}
+                      onMouseLeave={(event) => { if (!event.currentTarget.matches(':focus-visible')) setNavigationTooltip(null) }}
+                      onFocus={(event) => showNavigationLabel(item.path, event.currentTarget)}
+                      onBlur={() => setNavigationTooltip(null)}
+                      onClick={() => {
+                        setMenuOpen(false)
+                        setNavigationTooltip(null)
+                        if (item.path === location.pathname) headingRef.current?.focus({ preventScroll: true })
+                      }}>
+                      <svg className="navigation-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={item.icon} /></svg>
+                      <span className="navigation-label" style={navigationTooltip?.path === item.path ? { top: navigationTooltip.top } : undefined}>{t(item.label)}</span>
                     </NavLink>
                   </li>
                 ))}</ul>
