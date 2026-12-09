@@ -1,0 +1,42 @@
+schema_version: 1
+module_path: root
+title: OMNI-QMS 质量管理系统（Cargo Workspace 根）
+scope:
+    - AGENTS.md
+    - Cargo.toml
+    - Cargo.lock
+    - .gitignore
+    - run-dev.bat
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 5ef20cc3-df96-4c43-9edf-97b6680505fb
+kk_cards:
+    architecture_design:
+        id: 9914478c-32ed-40d5-aa8e-f75a635ea304
+        title: OMNI-QMS 质量管理系统（Cargo Workspace 根）
+    coding_conventions:
+        id: 384cfdf0-d916-43f8-af9b-9495311cf65c
+        title: OMNI-QMS 质量管理系统（Cargo Workspace 根）
+    overview:
+        id: f0f12989-1a0b-4129-b876-275009ddd76c
+        title: OMNI-QMS 质量管理系统（Cargo Workspace 根）
+    tech_stack:
+        id: 3a501056-76bd-4cbd-bba9-18e2bd0cbd24
+        title: OMNI-QMS 质量管理系统（Cargo Workspace 根）
+    unique_setup_and_commands:
+        id: 8f278a2e-b26d-4383-a217-07a9b5c60b71
+        title: OMNI-QMS 质量管理系统（Cargo Workspace 根）
+    configuration_system:
+        id: 01905e30-2d1e-460e-8948-59ac25c263cc
+        title: OMNI-QMS 环境变量运行时配置系统
+    dependency_management:
+        id: cb5eab2b-60ad-46d0-b2a3-602e0f7c4568
+        title: 依赖管理：Cargo workspace + npm/Lockfile 双栈
+    frontend_style:
+        id: 506a32bd-4137-4a1c-975b-8c01e11ae0db
+        title: OMNI-QMS Web 前端 CSS 原始样式与 BEM 命名约定
+kk_repo_cards:
+    - configuration_system
+    - dependency_management
+    - frontend_style

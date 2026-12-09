@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: web_app/app_shell_and_features/recalls
+title: 召回（Recall）业务功能面板
+scope:
+    - apps/web/src/features/recalls/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: caff0ad5-f188-4abb-919b-70b1d881a54b
+kk_ordinal: 5
+kk_cards:
+    architecture_design:
+        id: 144a1547-7c76-4362-8dc8-a0be004225b3
+        title: 召回（Recall）业务功能面板
+    coding_conventions:
+        id: 983f36e0-816e-4b47-a8f1-c88e14bc4d28
+        title: 召回（Recall）业务功能面板
+    overview:
+        id: b491d699-8b33-4470-8cde-c46232aefde3
+        title: 召回（Recall）业务功能面板
+    tech_stack:
+        id: 72ed1e86-2267-4b1e-98a2-9f6a919f8404
+        title: 召回（Recall）业务功能面板

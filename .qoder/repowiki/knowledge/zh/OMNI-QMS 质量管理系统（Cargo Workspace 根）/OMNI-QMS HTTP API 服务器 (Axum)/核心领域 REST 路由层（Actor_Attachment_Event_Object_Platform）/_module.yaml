@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: qms_api_server/routes_core_objects
+title: 核心领域 REST 路由层（Actor/Attachment/Event/Object/Platform）
+scope:
+    - crates/qms-api/src/routes/actors.rs
+    - crates/qms-api/src/routes/attachments.rs
+    - crates/qms-api/src/routes/events.rs
+    - crates/qms-api/src/routes/objects.rs
+    - crates/qms-api/src/routes/platform.rs
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: e94c50bf-d7b9-4dab-a350-ae984ec16d20
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: e76d07a6-29cb-4fb0-b334-fea58460af91
+        title: 核心领域 REST 路由层（Actor/Attachment/Event/Object/Platform）
+    coding_conventions:
+        id: 1aa5844b-e74d-4db1-8d93-b67f6a71b5d8
+        title: 核心领域 REST 路由层（Actor/Attachment/Event/Object/Platform）
+    overview:
+        id: 52ecb28b-dfc6-4c52-817e-1650b1426f75
+        title: 核心领域 REST 路由层（Actor/Attachment/Event/Object/Platform）
+    tech_stack:
+        id: 98668c9d-c1af-4120-a714-6acd6f2e5ab7
+        title: 核心领域 REST 路由层（Actor/Attachment/Event/Object/Platform）

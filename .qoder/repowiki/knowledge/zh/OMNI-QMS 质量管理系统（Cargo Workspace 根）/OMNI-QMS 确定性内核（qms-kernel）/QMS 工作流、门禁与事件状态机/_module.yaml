@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: qms_kernel/gate_workflow_fsm
+title: QMS 工作流、门禁与事件状态机
+scope:
+    - crates/qms-kernel/src/fsm.rs
+    - crates/qms-kernel/src/gate.rs
+    - crates/qms-kernel/src/workflow.rs
+source_files: []
+depends_on: []
+related_to:
+    - path: qms_kernel/command_contract_schema_traits_lib
+      reason: command_contract_schema_traits_lib 提供的 Command/Trait Schema 合约驱动 gate_workflow_fsm 的签发/投递校验，二者共同组成命令生命周期判定。
+kk_module_id: 534e058f-493d-4b35-a57e-e35749a5d020
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: fc34396d-b997-4ab6-9cf9-9586b3f2d6da
+        title: QMS 工作流、门禁与事件状态机
+    coding_conventions:
+        id: 52624423-8fcb-4d1b-9751-7f237054a3db
+        title: QMS 工作流、门禁与事件状态机
+    overview:
+        id: cdf4988b-0d15-4651-a2d9-e1cef518eb66
+        title: QMS 工作流、门禁与事件状态机
+    tech_stack:
+        id: fc644775-a912-4bfa-87a6-209a23a8f240
+        title: QMS 工作流、门禁与事件状态机

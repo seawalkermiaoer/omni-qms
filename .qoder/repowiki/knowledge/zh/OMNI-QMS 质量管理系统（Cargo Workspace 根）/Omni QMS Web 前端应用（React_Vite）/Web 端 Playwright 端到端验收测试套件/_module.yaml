@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: web_app/e2e_playwright_suite
+title: Web 端 Playwright 端到端验收测试套件
+scope:
+    - apps/web/e2e/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: ca97e878-7ba5-4a29-9f7b-3fd8e8f8735d
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: 8370fc16-c20b-406d-b865-fb7fcc0eac21
+        title: Web 端 Playwright 端到端验收测试套件
+    coding_conventions:
+        id: d6239fa7-d57a-4441-8c54-ac2ba6c82e9e
+        title: Web 端 Playwright 端到端验收测试套件
+    overview:
+        id: c9f724a6-3cfa-4752-94e7-272835d711b4
+        title: Web 端 Playwright 端到端验收测试套件
+    tech_stack:
+        id: 56dd7d98-2215-4576-b06a-2054bedb24ac
+        title: Web 端 Playwright 端到端验收测试套件
+    unique_setup_and_commands:
+        id: 65cd5f60-7a1e-4a09-a80c-5205c46c9bed
+        title: Web 端 Playwright 端到端验收测试套件

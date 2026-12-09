@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: qms_kernel/source_sync
+title: 源事实与同步核对内核
+scope:
+    - crates/qms-kernel/src/source.rs
+    - crates/qms-kernel/src/sync.rs
+    - crates/qms-kernel/tests/sync_reconciliation.rs
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 85339d11-c4c7-491b-8644-d8e0aa42c21a
+kk_ordinal: 5
+kk_cards:
+    architecture_design:
+        id: d454a571-a1bc-4c2b-bb19-7bb721cd97ee
+        title: 源事实与同步核对内核
+    coding_conventions:
+        id: a444ca97-9b0c-4a8f-b542-2c71d8e47679
+        title: 源事实与同步核对内核
+    overview:
+        id: 3df328ed-d6fc-4bf0-aabe-db5add2f64c2
+        title: 源事实与同步核对内核
+    tech_stack:
+        id: 15b01bb4-0daa-40c3-a349-8ebf16fb28b9
+        title: 源事实与同步核对内核

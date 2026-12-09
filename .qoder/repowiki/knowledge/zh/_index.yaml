@@ -1,0 +1,394 @@
+# 知识卡导出索引文件
+schema_version: 1
+locale: zh-CN
+commit: 4ebf72ef1924edebd7be12fbf6902c702d1c62ed
+branch: main
+exported_at: "2026-12-09T12:55:40Z"
+modules:
+    migrations:
+        dir_name: PostgreSQL 数据库迁移脚本集
+        title: PostgreSQL 数据库迁移脚本集
+        scope:
+            - migrations/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    qms_api_server:
+        dir_name: OMNI-QMS HTTP API 服务器 (Axum)
+        title: OMNI-QMS HTTP API 服务器 (Axum)
+        scope:
+            - crates/qms-api/
+        source_files: []
+        children:
+            - qms_api_server/outbox_worker_admin_binaries
+            - qms_api_server/routes_core_objects
+            - qms_api_server/routes_quality_gating
+            - qms_api_server/routes_retention_and_sync
+            - qms_api_server/routes_supply_chain
+            - qms_api_server/server_config_infra
+            - qms_api_server/server_cross_cutting
+            - qms_api_server/tests
+        depends_on: []
+        related_to: []
+    qms_api_server/outbox_worker_admin_binaries:
+        dir_name: Outbox Worker 与管理员 CLI 二进制程序
+        title: Outbox Worker 与管理员 CLI 二进制程序
+        scope:
+            - crates/qms-api/src/outbox_worker.rs
+            - crates/qms-api/src/bin/qms-admin.rs
+            - crates/qms-api/src/bin/qms-outbox-worker.rs
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    qms_api_server/routes_core_objects:
+        dir_name: 核心领域 REST 路由层（Actor_Attachment_Event_Object_Platform）
+        title: 核心领域 REST 路由层（Actor/Attachment/Event/Object/Platform）
+        scope:
+            - crates/qms-api/src/routes/actors.rs
+            - crates/qms-api/src/routes/attachments.rs
+            - crates/qms-api/src/routes/events.rs
+            - crates/qms-api/src/routes/objects.rs
+            - crates/qms-api/src/routes/platform.rs
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    qms_api_server/routes_quality_gating:
+        dir_name: 质量门禁路由（Acceptance _ Audit _ Genealogy _ Qualification _ Quality）
+        title: 质量门禁路由（Acceptance / Audit / Genealogy / Qualification / Quality）
+        scope:
+            - crates/qms-api/src/routes/acceptance.rs
+            - crates/qms-api/src/routes/audit.rs
+            - crates/qms-api/src/routes/genealogy.rs
+            - crates/qms-api/src/routes/qualification.rs
+            - crates/qms-api/src/routes/quality.rs
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: qms_api_server/routes_supply_chain
+              reason: routes_quality_gating 与 routes_supply_chain 共用同一套跨切面中间件（Bearer token、请求 ID、身份守卫），共同暴露给 web_app 前端。
+            - path: qms_kernel/gate_workflow_fsm
+              reason: gate_workflow_fsm 中的 QualityEvent FSM 是 CAPA、隔离与质量命令等所有写操作的合法性校验入口，被 quality_gating 路由层调用。
+            - path: web_app/app_shell_and_features/capa
+              reason: CAPA 面板提交纠正预防措施命令并读取有效性评估结果，对应后端 routes_quality_gating 的 CAPA/CAPA evaluation 端点。
+            - path: web_app/app_shell_and_features/containment
+              reason: 隔离工单界面创建 ContainmentAction 记录并通过共享 HTTP 客户端查询拦截动作详情，路由在 routes_quality_gating 内实现。
+            - path: web_app/app_shell_and_features/login_and_audit
+              reason: 审计结果面板通过 HTTP 客户端调用 /audit 路由获取租户审计链摘要展示，与后端 audit.rs 暴露的校验导出接口协作。
+            - path: web_app/app_shell_and_features/recalls
+              reason: 召回面板创建 Recall 订单、提交批次分配并展示数量平衡结果，调用 routes_quality_gating/recalls 暴露的召回 API。
+            - path: qms_kernel/recall
+              reason: recall 内核模块被 routes_quality_gating/recall 路由消费，负责五类数量平衡与法定时钟评估（召回是门禁放行流程中的一环）。
+            - path: qms_api_server/routes_core_objects
+              reason: routes_core_objects 的 Actor/Attachment/Object 表被 routes_quality_gating（门禁/谱系）、routes_supply_chain（来源记录）与 routes_retention_and_sync 共享读写，是统一的对象持久化层。
+    qms_api_server/routes_retention_and_sync:
+        dir_name: 数据保留、同步与出站消息 API 路由
+        title: 数据保留、同步与出站消息 API 路由
+        scope:
+            - crates/qms-api/src/routes/retention.rs
+            - crates/qms-api/src/routes/sync.rs
+            - crates/qms-api/src/routes/outbox.rs
+            - crates/qms-api/src/routes/exports.rs
+            - crates/qms-api/src/routes/interception.rs
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: qms_api_server/outbox_worker_admin_binaries
+              reason: outbox_worker.rs 调用 qms-api 内 /outbox/replay 等 REST 路由重放死信消息，worker 与 outbox 路由为生产者/消费者镜像关系。
+            - path: migrations
+              reason: routes_retention_and_sync 的记录保留/法律冻结端点读取并校验基于 migration 创建的审计链与冻结标记表，二者共同实现法律合规生命周期。
+    qms_api_server/routes_supply_chain:
+        dir_name: 供应链领域 API 路由层（合同_交付_来源系统_责任矩阵）
+        title: 供应链领域 API 路由层（合同/交付/来源系统/责任矩阵）
+        scope:
+            - crates/qms-api/src/routes/contract.rs
+            - crates/qms-api/src/routes/contract_manufacturing.rs
+            - crates/qms-api/src/routes/delegations.rs
+            - crates/qms-api/src/routes/delivery.rs
+            - crates/qms-api/src/routes/source.rs
+            - crates/qms-api/src/routes/responsibility.rs
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    qms_api_server/server_config_infra:
+        dir_name: 配置、应用状态与数据库基础设施
+        title: 配置、应用状态与数据库基础设施
+        scope:
+            - crates/qms-api/src/config.rs
+            - crates/qms-api/src/state.rs
+            - crates/qms-api/src/db.rs
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: qms_kernel/outbox
+              reason: qms_kernel/outbox 投递策略被 qms_api_server/server_config_infra 的数据库层通过连接实例使用，二者共同实现 Outbox 持久化 + 投递判定。
+            - path: qms_api_server/outbox_worker_admin_binaries
+              reason: qms-outbox-worker 二进制进程消费 server_config_infra 注册的 Outbox 表（含租约与检查点），两者共同组成 Outbox 投递闭环。
+    qms_api_server/server_cross_cutting:
+        dir_name: 请求横切：认证、鉴权中间件、统一错误与对象存储
+        title: 请求横切：认证、鉴权中间件、统一错误与对象存储
+        scope:
+            - crates/qms-api/src/auth.rs
+            - crates/qms-api/src/error.rs
+            - crates/qms-api/src/middleware.rs
+            - crates/qms-api/src/openapi.rs
+            - crates/qms-api/src/storage.rs
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    qms_api_server/tests:
+        dir_name: QMS API 集成测试套件
+        title: QMS API 集成测试套件
+        scope:
+            - crates/qms-api/tests/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: web_app/e2e_playwright_suite
+              reason: e2e Playwright 测试同时直接调用 qms-api 的 REST 路由校验 API 契约，与 Rust tests/集成测试共同构成双重验收边界。
+            - path: migrations
+              reason: qms-api 集成测试同时驱动 Rust crate 与 psql 调用迁移脚本，是 migration SQL 在 CI 中的执行入口。
+    qms_kernel:
+        dir_name: OMNI-QMS 确定性内核（qms-kernel）
+        title: OMNI-QMS 确定性内核（qms-kernel）
+        scope:
+            - crates/qms-kernel/
+        source_files: []
+        children:
+            - qms_kernel/command_contract_schema_traits_lib
+            - qms_kernel/evidence
+            - qms_kernel/gate_workflow_fsm
+            - qms_kernel/outbox
+            - qms_kernel/recall
+            - qms_kernel/signature_citation_attachment
+            - qms_kernel/source_sync
+        depends_on: []
+        related_to: []
+    qms_kernel/command_contract_schema_traits_lib:
+        dir_name: 命令契约与 Trait Schema 合约（Command & Trait Schema Traits）
+        title: 命令契约与 Trait Schema 合约（Command & Trait Schema Traits）
+        scope:
+            - crates/qms-kernel/src/command.rs
+            - crates/qms-kernel/src/lib.rs
+            - crates/qms-kernel/src/traits.rs
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    qms_kernel/evidence:
+        dir_name: AI 生成证据与版本化证据指针
+        title: AI 生成证据与版本化证据指针
+        scope:
+            - crates/qms-kernel/src/evidence.rs
+            - crates/qms-kernel/src/ai_evidence.rs
+            - crates/qms-kernel/tests/ai_evidence.rs
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: qms_kernel/signature_citation_attachment
+              reason: evidence 引用结构（EvidenceRef）与 citation 模型被 signature_citation_attachment 共享，AI 生成证据最终通过签名附件绑定到审计链。
+    qms_kernel/gate_workflow_fsm:
+        dir_name: QMS 工作流、门禁与事件状态机
+        title: QMS 工作流、门禁与事件状态机
+        scope:
+            - crates/qms-kernel/src/fsm.rs
+            - crates/qms-kernel/src/gate.rs
+            - crates/qms-kernel/src/workflow.rs
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: qms_kernel/command_contract_schema_traits_lib
+              reason: command_contract_schema_traits_lib 提供的 Command/Trait Schema 合约驱动 gate_workflow_fsm 的签发/投递校验，二者共同组成命令生命周期判定。
+    qms_kernel/outbox:
+        dir_name: Outbox 投递策略与投递工作器
+        title: Outbox 投递策略与投递工作器
+        scope:
+            - crates/qms-kernel/src/outbox.rs
+            - crates/qms-kernel/src/outbox_worker.rs
+            - crates/qms-kernel/tests/outbox_delivery.rs
+            - crates/qms-kernel/tests/outbox_worker.rs
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    qms_kernel/recall:
+        dir_name: 召回数量平衡与法定时钟
+        title: 召回数量平衡与法定时钟
+        scope:
+            - crates/qms-kernel/src/recall.rs
+            - crates/qms-kernel/src/recall_clocks.rs
+            - crates/qms-kernel/tests/recall_clocks.rs
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    qms_kernel/signature_citation_attachment:
+        dir_name: 签名、引用与附件内核模型
+        title: 签名、引用与附件内核模型
+        scope:
+            - crates/qms-kernel/src/signature.rs
+            - crates/qms-kernel/src/citation.rs
+            - crates/qms-kernel/src/attachment.rs
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    qms_kernel/source_sync:
+        dir_name: 源事实与同步核对内核
+        title: 源事实与同步核对内核
+        scope:
+            - crates/qms-kernel/src/source.rs
+            - crates/qms-kernel/src/sync.rs
+            - crates/qms-kernel/tests/sync_reconciliation.rs
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    root:
+        dir_name: OMNI-QMS 质量管理系统（Cargo Workspace 根）
+        title: OMNI-QMS 质量管理系统（Cargo Workspace 根）
+        scope:
+            - AGENTS.md
+            - Cargo.toml
+            - Cargo.lock
+            - .gitignore
+            - run-dev.bat
+        source_files: []
+        children:
+            - migrations
+            - qms_api_server
+            - qms_kernel
+            - scripts
+            - web_app
+        depends_on: []
+        related_to: []
+    scripts:
+        dir_name: 端到端与演示数据种子脚本集
+        title: 端到端与演示数据种子脚本集
+        scope:
+            - scripts/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: migrations
+              reason: scripts 演示数据种子脚本通过 psql / SQL 直接与 migrations 创建的表结构协作，初始化 IVBAG 业务演示数据库。
+    web_app:
+        dir_name: Omni QMS Web 前端应用（React_Vite）
+        title: Omni QMS Web 前端应用（React/Vite）
+        scope:
+            - apps/web/
+        source_files: []
+        children:
+            - web_app/app_shell_and_features
+            - web_app/e2e_playwright_suite
+            - web_app/shared_infrastructure
+        depends_on: []
+        related_to: []
+    web_app/app_shell_and_features:
+        dir_name: Web 应用功能特性聚合层（features_）
+        title: Web 应用功能特性聚合层（features/）
+        scope:
+            - apps/web/src/features/
+        source_files: []
+        children:
+            - web_app/app_shell_and_features/capa
+            - web_app/app_shell_and_features/containment
+            - web_app/app_shell_and_features/events_workbench
+            - web_app/app_shell_and_features/login_and_audit
+            - web_app/app_shell_and_features/objects_section
+            - web_app/app_shell_and_features/recalls
+        depends_on: []
+        related_to: []
+    web_app/app_shell_and_features/capa:
+        dir_name: CAPA（纠正与预防措施）计划与管理面板
+        title: CAPA（纠正与预防措施）计划与管理面板
+        scope:
+            - apps/web/src/features/capa/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    web_app/app_shell_and_features/containment:
+        dir_name: 产品隔离与拦截工单界面
+        title: 产品隔离与拦截工单界面
+        scope:
+            - apps/web/src/features/containment/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    web_app/app_shell_and_features/events_workbench:
+        dir_name: 质量事件工作台（Event Workbench）
+        title: 质量事件工作台（Event Workbench）
+        scope:
+            - apps/web/src/features/events/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: qms_api_server/routes_core_objects
+              reason: 前端事件工作台通过共享 HTTP 客户端发起质量事件 CRUD、状态迁移与关闭门禁请求，路由由 routes_core_objects（events）和 routes_quality_gating（quality/capa）承载。
+    web_app/app_shell_and_features/login_and_audit:
+        dir_name: 登录与审计校验面板组件
+        title: 登录与审计校验面板组件
+        scope:
+            - apps/web/src/features/auth/
+            - apps/web/src/features/audit/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: qms_api_server/routes_core_objects
+              reason: 前端登录表单提交用户名密码并读取平台健康检查状态，对应 routes_core_objects 中 /platform/login 与 /health 端点。
+    web_app/app_shell_and_features/objects_section:
+        dir_name: 对象工作台（Objects Section）
+        title: 对象工作台（Objects Section）
+        scope:
+            - apps/web/src/features/objects/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: qms_api_server/routes_core_objects
+              reason: 对象工作台通过共享客户端调用 routes_core_objects 的 Object/Actor API 完成创建、签名和流转，是跨领域对象的统一交互入口。
+    web_app/app_shell_and_features/recalls:
+        dir_name: 召回（Recall）业务功能面板
+        title: 召回（Recall）业务功能面板
+        scope:
+            - apps/web/src/features/recalls/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    web_app/e2e_playwright_suite:
+        dir_name: Web 端 Playwright 端到端验收测试套件
+        title: Web 端 Playwright 端到端验收测试套件
+        scope:
+            - apps/web/e2e/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    web_app/shared_infrastructure:
+        dir_name: Web 端共享基础设施层
+        title: Web 端共享基础设施层
+        scope:
+            - apps/web/src/shared/
+            - apps/web/src/App.tsx
+            - apps/web/src/main.tsx
+            - apps/web/src/styles.css
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []

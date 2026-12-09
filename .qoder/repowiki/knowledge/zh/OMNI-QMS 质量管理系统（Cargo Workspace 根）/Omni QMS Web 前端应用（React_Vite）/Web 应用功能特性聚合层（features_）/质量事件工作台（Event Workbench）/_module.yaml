@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: web_app/app_shell_and_features/events_workbench
+title: 质量事件工作台（Event Workbench）
+scope:
+    - apps/web/src/features/events/
+source_files: []
+depends_on: []
+related_to:
+    - path: qms_api_server/routes_core_objects
+      reason: 前端事件工作台通过共享 HTTP 客户端发起质量事件 CRUD、状态迁移与关闭门禁请求，路由由 routes_core_objects（events）和 routes_quality_gating（quality/capa）承载。
+kk_module_id: 298c4136-c1cb-4538-809f-beb2537d8253
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: 2793d7b7-f644-43ca-b9fa-f8fb2a3d4164
+        title: 质量事件工作台（Event Workbench）
+    coding_conventions:
+        id: 2b4ce8f1-62f7-4eaf-ae6e-78303cfe5a07
+        title: 质量事件工作台（Event Workbench）
+    overview:
+        id: 053284f1-f48a-45f1-87d5-2137356a9b37
+        title: 质量事件工作台（Event Workbench）
+    tech_stack:
+        id: 6c745a71-4e23-43b3-aab5-a306a5e225ed
+        title: 质量事件工作台（Event Workbench）

@@ -1,0 +1,20 @@
+schema_version: 1
+module_path: web_app/app_shell_and_features
+title: Web 应用功能特性聚合层（features/）
+scope:
+    - apps/web/src/features/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 8163d167-626f-4c67-9310-0b709cc173a3
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: 36630cf3-c33b-4dfc-8de9-eea41d297b3a
+        title: Web 应用功能特性聚合层（features/）
+    coding_conventions:
+        id: 4e9d0b8c-f2eb-4f6c-baed-5c1559624346
+        title: Web 应用功能特性聚合层（features/）
+    overview:
+        id: 56584958-a28c-4e33-b96c-3fc0b8a0464d
+        title: Web 应用功能特性聚合层（features/）

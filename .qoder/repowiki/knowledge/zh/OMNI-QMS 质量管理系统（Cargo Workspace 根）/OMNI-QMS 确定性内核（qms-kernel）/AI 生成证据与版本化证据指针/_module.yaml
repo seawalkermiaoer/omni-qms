@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: qms_kernel/evidence
+title: AI 生成证据与版本化证据指针
+scope:
+    - crates/qms-kernel/src/evidence.rs
+    - crates/qms-kernel/src/ai_evidence.rs
+    - crates/qms-kernel/tests/ai_evidence.rs
+source_files: []
+depends_on: []
+related_to:
+    - path: qms_kernel/signature_citation_attachment
+      reason: evidence 引用结构（EvidenceRef）与 citation 模型被 signature_citation_attachment 共享，AI 生成证据最终通过签名附件绑定到审计链。
+kk_module_id: 53061c0c-3f1b-440f-81ca-d50571d8fe9f
+kk_cards:
+    architecture_design:
+        id: 2f194bf9-6a1a-4d19-b3b4-62c18066a7e0
+        title: AI 生成证据与版本化证据指针
+    coding_conventions:
+        id: 4270f63f-0190-4ad3-8936-7e236d6bdaf9
+        title: AI 生成证据与版本化证据指针
+    overview:
+        id: 37f367a8-a1f6-459c-af91-f34c739f22d9
+        title: AI 生成证据与版本化证据指针
+    tech_stack:
+        id: de6f26c7-76cd-4aed-a8f6-f8d8e1fe9f18
+        title: AI 生成证据与版本化证据指针

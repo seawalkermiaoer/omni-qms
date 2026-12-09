@@ -1,0 +1,20 @@
+schema_version: 1
+module_path: qms_kernel
+title: OMNI-QMS 确定性内核（qms-kernel）
+scope:
+    - crates/qms-kernel/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 84c4e298-0ac8-42e3-8293-1ee8115f5fc0
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: c5691ed1-1030-4711-839f-ab287fbd1c52
+        title: OMNI-QMS 确定性内核（qms-kernel）
+    overview:
+        id: 97c1c3b5-ce7b-497b-8171-b0fb4b3e3b92
+        title: OMNI-QMS 确定性内核（qms-kernel）
+    tech_stack:
+        id: e2ffbe2f-c981-47b6-814c-35198aad4f9a
+        title: OMNI-QMS 确定性内核（qms-kernel）

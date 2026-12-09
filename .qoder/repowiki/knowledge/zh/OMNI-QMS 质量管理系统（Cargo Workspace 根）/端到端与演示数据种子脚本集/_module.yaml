@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: scripts
+title: 端到端与演示数据种子脚本集
+scope:
+    - scripts/
+source_files: []
+depends_on: []
+related_to:
+    - path: migrations
+      reason: scripts 演示数据种子脚本通过 psql / SQL 直接与 migrations 创建的表结构协作，初始化 IVBAG 业务演示数据库。
+kk_module_id: 12c0423f-c3ea-46df-8baf-290bf96d9eb6
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: cd1b3d9b-6d76-4de5-8b78-9d58890f0f2f
+        title: 端到端与演示数据种子脚本集
+    coding_conventions:
+        id: 5dc13d2c-aeeb-4ec6-ae46-164d387e6173
+        title: 端到端与演示数据种子脚本集
+    overview:
+        id: 03ca70e8-0ea6-4003-828a-914c673e5aa8
+        title: 端到端与演示数据种子脚本集
+    tech_stack:
+        id: e93cd6a1-0af5-4f61-8405-3dc38e4aa75e
+        title: 端到端与演示数据种子脚本集
+    unique_setup_and_commands:
+        id: b81c87f6-5b27-4aae-bd8b-3f63547cf028
+        title: 端到端与演示数据种子脚本集

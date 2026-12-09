@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: qms_api_server/outbox_worker_admin_binaries
+title: Outbox Worker 与管理员 CLI 二进制程序
+scope:
+    - crates/qms-api/src/outbox_worker.rs
+    - crates/qms-api/src/bin/qms-admin.rs
+    - crates/qms-api/src/bin/qms-outbox-worker.rs
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 84779035-925e-4384-8a38-739781cf97c6
+kk_ordinal: 6
+kk_cards:
+    architecture_design:
+        id: 9c6bf1a1-e66d-45bf-ae2f-b83ad47f75e8
+        title: Outbox Worker 与管理员 CLI 二进制程序
+    coding_conventions:
+        id: 6d45d7fc-8252-4619-9de2-5b1c202f011b
+        title: Outbox Worker 与管理员 CLI 二进制程序
+    overview:
+        id: ca5072cc-b3ef-4775-a326-a5985932493c
+        title: Outbox Worker 与管理员 CLI 二进制程序
+    tech_stack:
+        id: d165a2e5-f7fe-451b-a86c-80542592714d
+        title: Outbox Worker 与管理员 CLI 二进制程序
+    unique_setup_and_commands:
+        id: 63b15b0a-7dc4-4cd5-9d7f-17c9900eb0a4
+        title: Outbox Worker 与管理员 CLI 二进制程序

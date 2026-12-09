@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: qms_kernel/outbox
+title: Outbox 投递策略与投递工作器
+scope:
+    - crates/qms-kernel/src/outbox.rs
+    - crates/qms-kernel/src/outbox_worker.rs
+    - crates/qms-kernel/tests/outbox_delivery.rs
+    - crates/qms-kernel/tests/outbox_worker.rs
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 63be7e8a-af49-4b0f-a56e-945470730c9b
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: 39fbaf23-833b-4fa2-b5a8-1c8393c20258
+        title: Outbox 投递策略与投递工作器
+    coding_conventions:
+        id: 1df5296a-a8a4-4c35-9668-eb6e5e6284c2
+        title: Outbox 投递策略与投递工作器
+    overview:
+        id: 4dc2a5a3-01eb-4946-a722-8a2e96bd405b
+        title: Outbox 投递策略与投递工作器
+    tech_stack:
+        id: aac7a6d1-e801-4f68-a31f-a0c936b0c2a2
+        title: Outbox 投递策略与投递工作器

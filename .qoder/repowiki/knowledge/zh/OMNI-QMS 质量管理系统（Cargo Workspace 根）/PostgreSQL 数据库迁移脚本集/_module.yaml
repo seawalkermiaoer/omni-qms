@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: migrations
+title: PostgreSQL 数据库迁移脚本集
+scope:
+    - migrations/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: ea73d9ec-e377-416d-a888-9b8a6426a62e
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: 560fb7fa-20d3-4fe2-afcb-eedc49a8a31e
+        title: PostgreSQL 数据库迁移脚本集
+    coding_conventions:
+        id: c6e5d71b-da82-4b5a-bc7e-d28ba5e1c505
+        title: PostgreSQL 数据库迁移脚本集
+    overview:
+        id: c59750e6-779c-46b7-bfe8-7777707f356a
+        title: PostgreSQL 数据库迁移脚本集
+    tech_stack:
+        id: d229175e-38c9-4b1a-8712-4378f1e2f744
+        title: PostgreSQL 数据库迁移脚本集
+    unique_setup_and_commands:
+        id: c9b39dcd-36b1-4943-b35c-31a528c68542
+        title: PostgreSQL 数据库迁移脚本集

@@ -1,0 +1,43 @@
+schema_version: 1
+module_path: qms_api_server/routes_quality_gating
+title: 质量门禁路由（Acceptance / Audit / Genealogy / Qualification / Quality）
+scope:
+    - crates/qms-api/src/routes/acceptance.rs
+    - crates/qms-api/src/routes/audit.rs
+    - crates/qms-api/src/routes/genealogy.rs
+    - crates/qms-api/src/routes/qualification.rs
+    - crates/qms-api/src/routes/quality.rs
+source_files: []
+depends_on: []
+related_to:
+    - path: qms_api_server/routes_supply_chain
+      reason: routes_quality_gating 与 routes_supply_chain 共用同一套跨切面中间件（Bearer token、请求 ID、身份守卫），共同暴露给 web_app 前端。
+    - path: qms_kernel/gate_workflow_fsm
+      reason: gate_workflow_fsm 中的 QualityEvent FSM 是 CAPA、隔离与质量命令等所有写操作的合法性校验入口，被 quality_gating 路由层调用。
+    - path: web_app/app_shell_and_features/capa
+      reason: CAPA 面板提交纠正预防措施命令并读取有效性评估结果，对应后端 routes_quality_gating 的 CAPA/CAPA evaluation 端点。
+    - path: web_app/app_shell_and_features/containment
+      reason: 隔离工单界面创建 ContainmentAction 记录并通过共享 HTTP 客户端查询拦截动作详情，路由在 routes_quality_gating 内实现。
+    - path: web_app/app_shell_and_features/login_and_audit
+      reason: 审计结果面板通过 HTTP 客户端调用 /audit 路由获取租户审计链摘要展示，与后端 audit.rs 暴露的校验导出接口协作。
+    - path: web_app/app_shell_and_features/recalls
+      reason: 召回面板创建 Recall 订单、提交批次分配并展示数量平衡结果，调用 routes_quality_gating/recalls 暴露的召回 API。
+    - path: qms_kernel/recall
+      reason: recall 内核模块被 routes_quality_gating/recall 路由消费，负责五类数量平衡与法定时钟评估（召回是门禁放行流程中的一环）。
+    - path: qms_api_server/routes_core_objects
+      reason: routes_core_objects 的 Actor/Attachment/Object 表被 routes_quality_gating（门禁/谱系）、routes_supply_chain（来源记录）与 routes_retention_and_sync 共享读写，是统一的对象持久化层。
+kk_module_id: 0fad0c69-2190-48b8-b556-1bbffa28c5cc
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: ee622033-7289-4f18-848b-d3c160bc063e
+        title: 质量门禁路由（Acceptance / Audit / Genealogy / Qualification / Quality）
+    coding_conventions:
+        id: 85c3efcb-d5cd-4464-a2cc-ecee9a463b7f
+        title: 质量门禁路由（Acceptance / Audit / Genealogy / Qualification / Quality）
+    overview:
+        id: 6cdbca43-0b03-44a1-a313-7ce4018bba88
+        title: 质量门禁路由（Acceptance / Audit / Genealogy / Qualification / Quality）
+    tech_stack:
+        id: 3949e9f2-4d9e-41da-892e-f997dffb8a44
+        title: 质量门禁路由（Acceptance / Audit / Genealogy / Qualification / Quality）

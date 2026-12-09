@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: qms_api_server/routes_supply_chain
+title: 供应链领域 API 路由层（合同/交付/来源系统/责任矩阵）
+scope:
+    - crates/qms-api/src/routes/contract.rs
+    - crates/qms-api/src/routes/contract_manufacturing.rs
+    - crates/qms-api/src/routes/delegations.rs
+    - crates/qms-api/src/routes/delivery.rs
+    - crates/qms-api/src/routes/source.rs
+    - crates/qms-api/src/routes/responsibility.rs
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 48be8968-d0ac-403a-91b1-1e4dd4117be8
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: 2124d2c6-2cd2-499d-bad2-f976c920f344
+        title: 供应链领域 API 路由层（合同/交付/来源系统/责任矩阵）
+    coding_conventions:
+        id: 00034e33-d25e-4ce9-8476-62277e9dd635
+        title: 供应链领域 API 路由层（合同/交付/来源系统/责任矩阵）
+    overview:
+        id: 030ee88a-56cc-4add-b5fd-304326ce0dca
+        title: 供应链领域 API 路由层（合同/交付/来源系统/责任矩阵）
+    tech_stack:
+        id: 75cd8afa-7e72-41d3-a82e-4f63460501a1
+        title: 供应链领域 API 路由层（合同/交付/来源系统/责任矩阵）

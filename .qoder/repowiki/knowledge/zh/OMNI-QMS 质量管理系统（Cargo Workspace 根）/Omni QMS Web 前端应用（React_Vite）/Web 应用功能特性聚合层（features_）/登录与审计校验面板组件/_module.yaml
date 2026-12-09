@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: web_app/app_shell_and_features/login_and_audit
+title: 登录与审计校验面板组件
+scope:
+    - apps/web/src/features/auth/
+    - apps/web/src/features/audit/
+source_files: []
+depends_on: []
+related_to:
+    - path: qms_api_server/routes_core_objects
+      reason: 前端登录表单提交用户名密码并读取平台健康检查状态，对应 routes_core_objects 中 /platform/login 与 /health 端点。
+kk_module_id: c791f8a8-0473-4a28-ace8-21859380bc66
+kk_cards:
+    architecture_design:
+        id: 36df8d0f-c166-4f39-bfba-30b867988a05
+        title: 登录与审计校验面板组件
+    coding_conventions:
+        id: bdffca5f-6973-49b6-a541-d6fbf336ac32
+        title: 登录与审计校验面板组件
+    overview:
+        id: f69c42df-7972-4957-9a17-82850ed0e99a
+        title: 登录与审计校验面板组件
+    tech_stack:
+        id: 59806e0c-3199-411f-8ed8-b269417facb2
+        title: 登录与审计校验面板组件

@@ -1,0 +1,30 @@
+schema_version: 1
+module_path: qms_api_server/tests
+title: QMS API 集成测试套件
+scope:
+    - crates/qms-api/tests/
+source_files: []
+depends_on: []
+related_to:
+    - path: web_app/e2e_playwright_suite
+      reason: e2e Playwright 测试同时直接调用 qms-api 的 REST 路由校验 API 契约，与 Rust tests/集成测试共同构成双重验收边界。
+    - path: migrations
+      reason: qms-api 集成测试同时驱动 Rust crate 与 psql 调用迁移脚本，是 migration SQL 在 CI 中的执行入口。
+kk_module_id: 614d84ec-980b-4886-b1fd-d49714590a47
+kk_ordinal: 7
+kk_cards:
+    architecture_design:
+        id: 349d0d9f-ec4a-4570-b609-8ee42576eb20
+        title: QMS API 集成测试套件
+    coding_conventions:
+        id: ce1f3850-1ee2-47dc-9437-384b9b96e556
+        title: QMS API 集成测试套件
+    overview:
+        id: f8caa4c1-e101-43e2-b3bf-bd6efe65967f
+        title: QMS API 集成测试套件
+    tech_stack:
+        id: e6ccb4b5-cb28-4165-ac65-e7c25bc5ce22
+        title: QMS API 集成测试套件
+    unique_setup_and_commands:
+        id: b2dc696c-e431-4541-afee-f55362f9fe5f
+        title: QMS API 集成测试套件

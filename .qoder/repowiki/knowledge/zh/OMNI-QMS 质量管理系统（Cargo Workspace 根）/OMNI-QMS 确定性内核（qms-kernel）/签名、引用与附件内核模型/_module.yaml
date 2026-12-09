@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: qms_kernel/signature_citation_attachment
+title: 签名、引用与附件内核模型
+scope:
+    - crates/qms-kernel/src/signature.rs
+    - crates/qms-kernel/src/citation.rs
+    - crates/qms-kernel/src/attachment.rs
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: a67e5bcb-4735-4f5e-9798-dd6b8ce131ce
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: e4a23bdf-fe01-4340-9716-97f25d877c13
+        title: 签名、引用与附件内核模型
+    coding_conventions:
+        id: 4854c8fc-8b0a-47e7-ba6e-0faa07c719c4
+        title: 签名、引用与附件内核模型
+    overview:
+        id: 8c4ab34f-1afd-4047-a0ef-d3165634d781
+        title: 签名、引用与附件内核模型
+    tech_stack:
+        id: f6229ca7-6ea0-4976-aee6-691ce4e70922
+        title: 签名、引用与附件内核模型

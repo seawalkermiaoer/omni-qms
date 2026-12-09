@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: qms_kernel/command_contract_schema_traits_lib
+title: 命令契约与 Trait Schema 合约（Command & Trait Schema Traits）
+scope:
+    - crates/qms-kernel/src/command.rs
+    - crates/qms-kernel/src/lib.rs
+    - crates/qms-kernel/src/traits.rs
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: cb699c69-d728-48c3-8206-be6ce4d835db
+kk_ordinal: 6
+kk_cards:
+    architecture_design:
+        id: 2474c010-5226-46fe-92cd-264b46cf2d5f
+        title: 命令契约与 Trait Schema 合约（Command & Trait Schema Traits）
+    coding_conventions:
+        id: 6b220a2c-9220-4eba-9ace-c79df647879f
+        title: 命令契约与 Trait Schema 合约（Command & Trait Schema Traits）
+    overview:
+        id: 10d8ae98-68fa-4dd4-b336-f9aa1e49c40d
+        title: 命令契约与 Trait Schema 合约（Command & Trait Schema Traits）
+    tech_stack:
+        id: e94337e6-caa9-4f48-87db-2f9fd7c08a64
+        title: 命令契约与 Trait Schema 合约（Command & Trait Schema Traits）
+    unique_setup_and_commands:
+        id: cf767a9b-5dd9-4361-9723-c61c7f1d2ac7
+        title: 命令契约与 Trait Schema 合约（Command & Trait Schema Traits）

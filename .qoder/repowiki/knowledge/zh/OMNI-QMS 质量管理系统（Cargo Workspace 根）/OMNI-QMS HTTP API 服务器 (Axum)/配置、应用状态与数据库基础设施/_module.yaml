@@ -1,0 +1,31 @@
+schema_version: 1
+module_path: qms_api_server/server_config_infra
+title: 配置、应用状态与数据库基础设施
+scope:
+    - crates/qms-api/src/config.rs
+    - crates/qms-api/src/state.rs
+    - crates/qms-api/src/db.rs
+source_files: []
+depends_on: []
+related_to:
+    - path: qms_kernel/outbox
+      reason: qms_kernel/outbox 投递策略被 qms_api_server/server_config_infra 的数据库层通过连接实例使用，二者共同实现 Outbox 持久化 + 投递判定。
+    - path: qms_api_server/outbox_worker_admin_binaries
+      reason: qms-outbox-worker 二进制进程消费 server_config_infra 注册的 Outbox 表（含租约与检查点），两者共同组成 Outbox 投递闭环。
+kk_module_id: 53c9e3bd-ffb0-48fc-8bf6-b246c46e5892
+kk_cards:
+    architecture_design:
+        id: 7c7554f1-ad34-46cf-957e-79d56f7dec1a
+        title: 配置、应用状态与数据库基础设施
+    coding_conventions:
+        id: a541dfa0-8077-4ab4-a8f5-e8ed5c8ef1e1
+        title: 配置、应用状态与数据库基础设施
+    overview:
+        id: 9718eb8d-6320-4941-b3f9-dd87760b1c07
+        title: 配置、应用状态与数据库基础设施
+    tech_stack:
+        id: db073c8c-955a-45d8-950d-aa914bc3add0
+        title: 配置、应用状态与数据库基础设施
+    unique_setup_and_commands:
+        id: feea5c96-6b3b-41dc-804e-2646b1242dc3
+        title: 配置、应用状态与数据库基础设施

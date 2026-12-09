@@ -1,0 +1,22 @@
+schema_version: 1
+module_path: web_app
+title: Omni QMS Web 前端应用（React/Vite）
+scope:
+    - apps/web/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: f2efc059-1c79-46a6-9e46-6c8e17bbe1a8
+kk_cards:
+    architecture_design:
+        id: c995de6e-c0a3-4060-b41b-b9cd17c07594
+        title: Omni QMS Web 前端应用（React/Vite）
+    coding_conventions:
+        id: 62fb4a69-c513-43bb-91cd-94afd9b1e110
+        title: Omni QMS Web 前端应用（React/Vite）
+    overview:
+        id: 804ff7f6-b54b-416b-8a19-e1611b31e178
+        title: Omni QMS Web 前端应用（React/Vite）
+    tech_stack:
+        id: dd6893ac-4135-4a3b-b9d4-9545326d02f6
+        title: Omni QMS Web 前端应用（React/Vite）

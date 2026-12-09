@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: qms_api_server
+title: OMNI-QMS HTTP API 服务器 (Axum)
+scope:
+    - crates/qms-api/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 5563f314-dc12-4bf8-b097-9ed7486fdba3
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: a5245dc3-40b5-408f-aaa3-9ad1e84ee74f
+        title: OMNI-QMS HTTP API 服务器 (Axum)
+    coding_conventions:
+        id: 673b579b-530c-4663-9359-6bcbad5ed070
+        title: OMNI-QMS HTTP API 服务器 (Axum)
+    overview:
+        id: cb8e0cdf-352a-4703-aa3a-e7cee7d09d85
+        title: OMNI-QMS HTTP API 服务器 (Axum)
+    tech_stack:
+        id: 2088cc4b-a410-4c6c-a520-b4e79ee96f68
+        title: OMNI-QMS HTTP API 服务器 (Axum)
+    unique_setup_and_commands:
+        id: bddc7e03-b1e5-43c2-a42a-ab5f61b160ae
+        title: OMNI-QMS HTTP API 服务器 (Axum)

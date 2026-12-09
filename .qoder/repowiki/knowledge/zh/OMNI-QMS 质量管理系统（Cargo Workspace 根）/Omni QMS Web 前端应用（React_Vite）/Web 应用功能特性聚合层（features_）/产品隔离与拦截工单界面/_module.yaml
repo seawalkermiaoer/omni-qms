@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: web_app/app_shell_and_features/containment
+title: 产品隔离与拦截工单界面
+scope:
+    - apps/web/src/features/containment/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 944d50d8-96a3-4cdb-b6a6-7e3fafed61d4
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: e8ece4a7-a69f-4f78-bdfb-69ec71c429fe
+        title: 产品隔离与拦截工单界面
+    coding_conventions:
+        id: cc251e19-b4c2-4179-b145-e3087d068fa5
+        title: 产品隔离与拦截工单界面
+    overview:
+        id: 42417128-6af4-4a6c-ad68-d7ce129cf24c
+        title: 产品隔离与拦截工单界面
+    tech_stack:
+        id: 60d8ffb0-08c2-4984-8634-71f876e80c2b
+        title: 产品隔离与拦截工单界面

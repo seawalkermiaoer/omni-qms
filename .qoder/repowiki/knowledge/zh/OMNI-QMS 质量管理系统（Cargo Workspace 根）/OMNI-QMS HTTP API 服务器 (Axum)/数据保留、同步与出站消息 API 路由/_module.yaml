@@ -1,0 +1,31 @@
+schema_version: 1
+module_path: qms_api_server/routes_retention_and_sync
+title: 数据保留、同步与出站消息 API 路由
+scope:
+    - crates/qms-api/src/routes/retention.rs
+    - crates/qms-api/src/routes/sync.rs
+    - crates/qms-api/src/routes/outbox.rs
+    - crates/qms-api/src/routes/exports.rs
+    - crates/qms-api/src/routes/interception.rs
+source_files: []
+depends_on: []
+related_to:
+    - path: qms_api_server/outbox_worker_admin_binaries
+      reason: outbox_worker.rs 调用 qms-api 内 /outbox/replay 等 REST 路由重放死信消息，worker 与 outbox 路由为生产者/消费者镜像关系。
+    - path: migrations
+      reason: routes_retention_and_sync 的记录保留/法律冻结端点读取并校验基于 migration 创建的审计链与冻结标记表，二者共同实现法律合规生命周期。
+kk_module_id: 732a5593-fc27-40ee-9fdc-63beb9015d00
+kk_ordinal: 5
+kk_cards:
+    architecture_design:
+        id: b10e4125-3318-4a79-8995-5166958f5084
+        title: 数据保留、同步与出站消息 API 路由
+    coding_conventions:
+        id: baab7311-dcd2-4529-b1c3-a416d5cda7a1
+        title: 数据保留、同步与出站消息 API 路由
+    overview:
+        id: 454f4641-208a-4d40-a10e-d1d20a4a2904
+        title: 数据保留、同步与出站消息 API 路由
+    tech_stack:
+        id: 540f8e30-be6b-4fac-a490-694c4515f68b
+        title: 数据保留、同步与出站消息 API 路由

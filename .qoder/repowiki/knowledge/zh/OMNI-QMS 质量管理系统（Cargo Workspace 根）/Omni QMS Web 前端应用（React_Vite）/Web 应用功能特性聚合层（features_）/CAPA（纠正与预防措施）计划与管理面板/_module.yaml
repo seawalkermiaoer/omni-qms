@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: web_app/app_shell_and_features/capa
+title: CAPA（纠正与预防措施）计划与管理面板
+scope:
+    - apps/web/src/features/capa/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 86622a3c-de53-4df1-b156-ecba7f49a149
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: 0678d1db-3035-4087-9d70-b2b21610036d
+        title: CAPA（纠正与预防措施）计划与管理面板
+    coding_conventions:
+        id: 52fde708-d011-4712-88de-e4b33a68f030
+        title: CAPA（纠正与预防措施）计划与管理面板
+    overview:
+        id: 17a636b8-3c39-429b-94f7-4ad37902e41b
+        title: CAPA（纠正与预防措施）计划与管理面板
+    tech_stack:
+        id: c68c0e90-ac33-4fb7-9f55-183bfc9f803c
+        title: CAPA（纠正与预防措施）计划与管理面板

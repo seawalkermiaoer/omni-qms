@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: qms_api_server/server_cross_cutting
+title: 请求横切：认证、鉴权中间件、统一错误与对象存储
+scope:
+    - crates/qms-api/src/auth.rs
+    - crates/qms-api/src/error.rs
+    - crates/qms-api/src/middleware.rs
+    - crates/qms-api/src/openapi.rs
+    - crates/qms-api/src/storage.rs
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 24549360-2649-4a56-ad0c-16adeb542866
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: 1269c033-2e0d-4d45-9684-a32afc0fe74a
+        title: 请求横切：认证、鉴权中间件、统一错误与对象存储
+    coding_conventions:
+        id: 7cbd9c62-a486-450b-8176-8bd0683f2248
+        title: 请求横切：认证、鉴权中间件、统一错误与对象存储
+    overview:
+        id: 94665611-5a11-40de-bec1-92fc913ede29
+        title: 请求横切：认证、鉴权中间件、统一错误与对象存储
+    tech_stack:
+        id: 3125d5b6-7c11-4425-b4bc-b2fa092184eb
+        title: 请求横切：认证、鉴权中间件、统一错误与对象存储

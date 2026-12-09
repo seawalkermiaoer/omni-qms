@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: web_app/shared_infrastructure
+title: Web 端共享基础设施层
+scope:
+    - apps/web/src/shared/
+    - apps/web/src/App.tsx
+    - apps/web/src/main.tsx
+    - apps/web/src/styles.css
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 664e6844-5818-41c2-9185-d99dd734341b
+kk_cards:
+    architecture_design:
+        id: c109c15b-6420-4f78-93c3-cd44ea033379
+        title: Web 端共享基础设施层
+    coding_conventions:
+        id: b6d3917d-b41d-47f0-b661-7d962def7524
+        title: Web 端共享基础设施层
+    overview:
+        id: 244e16d3-729f-4145-815a-0f8333a8e674
+        title: Web 端共享基础设施层
+    tech_stack:
+        id: 16aea0e4-752c-4ff6-b244-459e3da42b61
+        title: Web 端共享基础设施层
+    unique_setup_and_commands:
+        id: 3929986d-70a4-41b5-aa17-8a5b1d35b278
+        title: Web 端共享基础设施层

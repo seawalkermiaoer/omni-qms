@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: web_app/app_shell_and_features/objects_section
+title: 对象工作台（Objects Section）
+scope:
+    - apps/web/src/features/objects/
+source_files: []
+depends_on: []
+related_to:
+    - path: qms_api_server/routes_core_objects
+      reason: 对象工作台通过共享客户端调用 routes_core_objects 的 Object/Actor API 完成创建、签名和流转，是跨领域对象的统一交互入口。
+kk_module_id: b2b6dea1-4326-43e7-954a-327d59bba973
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: ebfcd29b-09d8-40dc-935f-84b647075c42
+        title: 对象工作台（Objects Section）
+    coding_conventions:
+        id: c3bfbc8d-9615-4f9c-81f9-a4d77e9abffd
+        title: 对象工作台（Objects Section）
+    overview:
+        id: c3c4e0b8-6b41-4dbd-a20e-550337e03167
+        title: 对象工作台（Objects Section）
+    tech_stack:
+        id: b8e8eaea-9006-4245-afd6-919bd0204151
+        title: 对象工作台（Objects Section）

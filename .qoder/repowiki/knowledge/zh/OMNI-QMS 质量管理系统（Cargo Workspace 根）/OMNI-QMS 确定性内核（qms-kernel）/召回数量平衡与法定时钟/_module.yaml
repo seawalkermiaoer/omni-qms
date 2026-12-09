@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: qms_kernel/recall
+title: 召回数量平衡与法定时钟
+scope:
+    - crates/qms-kernel/src/recall.rs
+    - crates/qms-kernel/src/recall_clocks.rs
+    - crates/qms-kernel/tests/recall_clocks.rs
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: d2cb00b0-fa25-4b75-8b42-98b2b8a4a8a6
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: b74a8d1e-880d-4034-9f23-a4a153e3808e
+        title: 召回数量平衡与法定时钟
+    coding_conventions:
+        id: 8f413493-ecb7-4314-8fce-db819a3a3c53
+        title: 召回数量平衡与法定时钟
+    overview:
+        id: d0404a1d-b6b8-4d0a-b8e3-79173d302830
+        title: 召回数量平衡与法定时钟
+    tech_stack:
+        id: 200dc1cf-f40b-4155-a59d-f96c3c438e2e
+        title: 召回数量平衡与法定时钟
