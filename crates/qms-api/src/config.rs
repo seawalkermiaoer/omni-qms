@@ -79,8 +79,95 @@ pub struct AppConfig {
     pub session_ttl_seconds: i64,
     /// Whether the seeded demo actors and tokens may be used at all.
     pub allow_seeded_demo: bool,
-    /// Root of the content-addressed object store that holds attachment bytes.
-    pub object_store_root: std::path::PathBuf,
+    /// The content-addressed object store that holds attachment bytes.
+    pub object_store: ObjectStoreConfig,
+}
+
+/// Which object store backend holds attachment bytes, and how to reach it.
+#[derive(Clone, Debug)]
+pub enum ObjectStoreConfig {
+    /// Local filesystem store rooted at one directory (development and test).
+    Filesystem { root: std::path::PathBuf },
+    /// S3-compatible store: RustFS, Aliyun OSS or Tencent COS, selected by endpoint.
+    S3(S3Config),
+}
+
+/// Connection settings for an S3-compatible object store. The same fields drive
+/// RustFS (path-style), Aliyun OSS and Tencent COS (virtual-hosted style).
+#[derive(Clone, Debug)]
+pub struct S3Config {
+    pub endpoint: String,
+    pub region: String,
+    pub bucket: String,
+    pub access_key_id: String,
+    pub secret_access_key: String,
+    /// RustFS/MinIO need path-style; Aliyun OSS and Tencent COS use virtual-hosted.
+    pub path_style: bool,
+    /// Aliyun OSS rejects aws-chunked transfer encoding; disable it there.
+    pub disable_chunked: bool,
+    /// Optional server-side WORM (S3 Object Lock / compliance retention).
+    pub object_lock: bool,
+}
+
+impl ObjectStoreConfig {
+    /// Reads the backend selection from the environment. Defaults to filesystem
+    /// so existing development and test setups are unchanged.
+    pub fn from_env() -> Result<Self, ConfigError> {
+        let backend = env_string("QMS_OBJECT_STORE_BACKEND")
+            .map(|v| v.trim().to_ascii_lowercase())
+            .unwrap_or_else(|| "filesystem".to_string());
+        match backend.as_str() {
+            "filesystem" | "fs" | "local" => Ok(ObjectStoreConfig::Filesystem {
+                root: default_object_store_root(),
+            }),
+            "s3" => Ok(ObjectStoreConfig::S3(S3Config::from_env()?)),
+            other => Err(ConfigError::Invalid(format!(
+                "QMS_OBJECT_STORE_BACKEND (unknown backend {other})"
+            ))),
+        }
+    }
+}
+
+impl S3Config {
+    fn from_env() -> Result<Self, ConfigError> {
+        let require =
+            |name: &str| env_string(name).ok_or_else(|| ConfigError::Missing(name.to_string()));
+        let endpoint = require("QMS_S3_ENDPOINT")?;
+        let region = require("QMS_S3_REGION")?;
+        let bucket = require("QMS_S3_BUCKET")?;
+        let access_key_id = require("QMS_S3_ACCESS_KEY_ID")?;
+        let secret_access_key = require("QMS_S3_SECRET_ACCESS_KEY")?;
+        let provider = env_string("QMS_S3_PROVIDER")
+            .map(|v| v.trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        // Provider presets only fill defaults; an explicit env var always wins.
+        let default_path_style = provider == "rustfs" || provider == "minio";
+        let default_disable_chunked = provider == "aliyun-oss" || provider == "oss";
+        let path_style = env_bool("QMS_S3_PATH_STYLE", default_path_style);
+        let disable_chunked = env_bool("QMS_S3_DISABLE_CHUNKED", default_disable_chunked);
+        let object_lock = env_bool("QMS_S3_OBJECT_LOCK", false);
+        Ok(Self {
+            endpoint,
+            region,
+            bucket,
+            access_key_id,
+            secret_access_key,
+            path_style,
+            disable_chunked,
+            object_lock,
+        })
+    }
+}
+
+fn env_bool(name: &str, default: bool) -> bool {
+    env_string(name)
+        .map(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
+        .unwrap_or(default)
 }
 
 fn env_string(name: &str) -> Option<String> {
@@ -106,7 +193,9 @@ impl AppConfig {
             .and_then(|value| AppEnv::parse(&value))
             .ok_or_else(|| ConfigError::Invalid("QMS_APP_ENV".into()))?;
 
-        Ok(Self::build(env, database_url))
+        let mut config = Self::build(env, database_url);
+        config.object_store = ObjectStoreConfig::from_env()?;
+        Ok(config)
     }
 
     /// Reads the configuration for the integration tests. The tests set every
@@ -135,7 +224,9 @@ impl AppConfig {
             source_b_tenant_id: None,
             session_ttl_seconds: 3600,
             allow_seeded_demo: false,
-            object_store_root: default_object_store_root(),
+            object_store: ObjectStoreConfig::Filesystem {
+                root: default_object_store_root(),
+            },
         }
     }
 
@@ -159,11 +250,121 @@ impl AppConfig {
             source_b_tenant_id: env_uuid("QMS_SOURCE_B_TENANT_ID"),
             session_ttl_seconds,
             allow_seeded_demo: env != AppEnv::Production,
-            object_store_root: default_object_store_root(),
+            object_store: ObjectStoreConfig::Filesystem {
+                root: default_object_store_root(),
+            },
         }
     }
 
     pub fn is_production(&self) -> bool {
         self.env == AppEnv::Production
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    // Env vars are process-global; serialise every test that touches them.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    const S3_VARS: [&str; 9] = [
+        "QMS_OBJECT_STORE_BACKEND",
+        "QMS_S3_ENDPOINT",
+        "QMS_S3_REGION",
+        "QMS_S3_BUCKET",
+        "QMS_S3_ACCESS_KEY_ID",
+        "QMS_S3_SECRET_ACCESS_KEY",
+        "QMS_S3_PROVIDER",
+        "QMS_S3_PATH_STYLE",
+        "QMS_S3_DISABLE_CHUNKED",
+    ];
+
+    fn clear_s3_env() {
+        for name in S3_VARS {
+            std::env::remove_var(name);
+        }
+    }
+
+    fn set_full_s3_env() {
+        std::env::set_var("QMS_OBJECT_STORE_BACKEND", "s3");
+        std::env::set_var("QMS_S3_ENDPOINT", "https://s3.example.test");
+        std::env::set_var("QMS_S3_REGION", "cn-hangzhou");
+        std::env::set_var("QMS_S3_BUCKET", "qms-evidence");
+        std::env::set_var("QMS_S3_ACCESS_KEY_ID", "ak-test");
+        std::env::set_var("QMS_S3_SECRET_ACCESS_KEY", "sk-test");
+    }
+
+    #[test]
+    fn default_backend_is_filesystem() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        clear_s3_env();
+        match ObjectStoreConfig::from_env().unwrap() {
+            ObjectStoreConfig::Filesystem { .. } => {}
+            other => panic!("expected filesystem, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn unknown_backend_is_invalid() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        clear_s3_env();
+        std::env::set_var("QMS_OBJECT_STORE_BACKEND", "gcs");
+        let err = ObjectStoreConfig::from_env().unwrap_err();
+        assert!(matches!(err, ConfigError::Invalid(_)));
+        clear_s3_env();
+    }
+
+    #[test]
+    fn s3_requires_credentials() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        clear_s3_env();
+        std::env::set_var("QMS_OBJECT_STORE_BACKEND", "s3");
+        let err = ObjectStoreConfig::from_env().unwrap_err();
+        assert!(matches!(err, ConfigError::Missing(_)));
+        clear_s3_env();
+    }
+
+    #[test]
+    fn rustfs_preset_uses_path_style() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        clear_s3_env();
+        set_full_s3_env();
+        std::env::set_var("QMS_S3_PROVIDER", "rustfs");
+        let ObjectStoreConfig::S3(cfg) = ObjectStoreConfig::from_env().unwrap() else {
+            panic!("expected s3");
+        };
+        assert!(cfg.path_style);
+        assert!(!cfg.disable_chunked);
+        clear_s3_env();
+    }
+
+    #[test]
+    fn aliyun_oss_preset_disables_chunked() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        clear_s3_env();
+        set_full_s3_env();
+        std::env::set_var("QMS_S3_PROVIDER", "aliyun-oss");
+        let ObjectStoreConfig::S3(cfg) = ObjectStoreConfig::from_env().unwrap() else {
+            panic!("expected s3");
+        };
+        assert!(cfg.disable_chunked);
+        assert!(!cfg.path_style);
+        clear_s3_env();
+    }
+
+    #[test]
+    fn explicit_flag_overrides_provider_preset() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        clear_s3_env();
+        set_full_s3_env();
+        std::env::set_var("QMS_S3_PROVIDER", "rustfs");
+        std::env::set_var("QMS_S3_PATH_STYLE", "false");
+        let ObjectStoreConfig::S3(cfg) = ObjectStoreConfig::from_env().unwrap() else {
+            panic!("expected s3");
+        };
+        assert!(!cfg.path_style);
+        clear_s3_env();
     }
 }

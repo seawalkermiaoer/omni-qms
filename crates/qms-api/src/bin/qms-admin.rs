@@ -25,9 +25,12 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::sync::Arc;
 
+use qms_api::config::ObjectStoreConfig;
 use qms_api::db::run_migrations;
 use qms_api::seed::{seed, SeedOptions};
+use qms_api::storage::{build_backend, ObjectBackend};
 use qms_kernel::canonical::sm3_hex;
 use serde_json::{json, Value};
 use sqlx::postgres::PgPoolOptions;
@@ -298,16 +301,19 @@ const DUMP_FILE: &str = "database.sql";
 const OBJECTS_DIR: &str = "objects";
 const MANIFEST_FILE: &str = "manifest.json";
 
-fn resolve_object_store_root(args: &Args) -> Result<PathBuf, String> {
-    args.object_store_root
-        .clone()
-        .or_else(|| std::env::var("QMS_OBJECT_STORE_ROOT").ok())
-        .filter(|value| !value.trim().is_empty())
-        .map(PathBuf::from)
-        .ok_or_else(|| {
-            "no object store root: pass --object-store-root or set QMS_OBJECT_STORE_ROOT"
-                .to_string()
-        })
+fn resolve_backend(args: &Args) -> Result<Arc<dyn ObjectBackend>, String> {
+    let mut config = ObjectStoreConfig::from_env().map_err(|e| e.to_string())?;
+    if let ObjectStoreConfig::Filesystem { root } = &mut config {
+        if let Some(override_root) = args
+            .object_store_root
+            .clone()
+            .or_else(|| std::env::var("QMS_OBJECT_STORE_ROOT").ok())
+            .filter(|value| !value.trim().is_empty())
+        {
+            *root = PathBuf::from(override_root);
+        }
+    }
+    build_backend(&config).map_err(|e| e.to_string())
 }
 
 fn pg_tool(name: &str) -> Result<Command, String> {
@@ -432,22 +438,12 @@ fn collect_objects(root: &Path) -> Result<Vec<(String, String, i64)>, String> {
     Ok(objects)
 }
 
-fn copy_file(source: &Path, target: &Path) -> Result<(), String> {
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("create {}: {error}", parent.display()))?;
-    }
-    std::fs::copy(source, target)
-        .map_err(|error| format!("copy {} to {}: {error}", source.display(), target.display()))?;
-    Ok(())
-}
-
 fn file_digest(path: &Path) -> Result<(i64, String), String> {
     let bytes = std::fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
     Ok((bytes.len() as i64, sm3_hex(&bytes)))
 }
 
-async fn backup(url: &str, output: &Path, object_store_root: &Path) -> Result<(), String> {
+async fn backup(url: &str, output: &Path, backend: &dyn ObjectBackend) -> Result<(), String> {
     if output.exists() {
         return Err(format!(
             "{} already exists; refusing to overwrite an existing backup",
@@ -473,14 +469,22 @@ async fn backup(url: &str, output: &Path, object_store_root: &Path) -> Result<()
 
     let objects_root = output.join(OBJECTS_DIR);
     let mut objects = Vec::new();
-    for (tenant_id, content_hash, bytes) in collect_objects(object_store_root)? {
-        let source = object_store_root.join(&tenant_id).join(&content_hash);
-        let target = objects_root.join(&tenant_id).join(&content_hash);
-        copy_file(&source, &target)?;
+    for (tenant_id, content_hash) in backend.list().await.map_err(|e| e.to_string())? {
+        let bytes = backend
+            .get(tenant_id, &content_hash)
+            .await
+            .map_err(|e| e.to_string())?;
+        let target = objects_root.join(tenant_id.to_string()).join(&content_hash);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("create {}: {error}", parent.display()))?;
+        }
+        std::fs::write(&target, &bytes)
+            .map_err(|error| format!("write {}: {error}", target.display()))?;
         objects.push(json!({
-            "tenant_id": tenant_id,
+            "tenant_id": tenant_id.to_string(),
             "content_hash": content_hash,
-            "bytes": bytes,
+            "bytes": bytes.len() as i64,
         }));
     }
 
@@ -652,7 +656,7 @@ async fn restore(
     base: &str,
     bundle: &Path,
     create_database: Option<&str>,
-    object_store_root: &Path,
+    backend: &dyn ObjectBackend,
 ) -> Result<(), String> {
     let manifest = read_manifest(bundle)?;
     verify_bundle(bundle, &manifest)?;
@@ -687,18 +691,16 @@ async fn restore(
             .join(OBJECTS_DIR)
             .join(&tenant_id)
             .join(&content_hash);
-        let target_path = object_store_root.join(&tenant_id).join(&content_hash);
-        if target_path.exists() {
-            let (_, digest) = file_digest(&target_path)?;
-            if digest != content_hash {
-                return Err(format!(
-                    "{} already holds different bytes; stored evidence may never be replaced",
-                    target_path.display()
-                ));
-            }
-        } else {
-            copy_file(&source, &target_path)?;
-        }
+        let bytes = std::fs::read(&source)
+            .map_err(|error| format!("read {}: {error}", source.display()))?;
+        let tenant = Uuid::parse_str(&tenant_id)
+            .map_err(|error| format!("invalid tenant id {tenant_id}: {error}"))?;
+        // put is immutable: identical bytes are a no-op, different bytes under an
+        // existing digest are refused, so a restore can never replace evidence.
+        backend
+            .put(tenant, &content_hash, &bytes)
+            .await
+            .map_err(|e| e.to_string())?;
         restored_objects += 1;
     }
 
@@ -773,14 +775,14 @@ async fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             };
-            let object_store_root = match resolve_object_store_root(&args) {
-                Ok(root) => root,
+            let backend = match resolve_backend(&args) {
+                Ok(backend) => backend,
                 Err(message) => {
                     eprintln!("qms-admin: {message}");
                     return ExitCode::from(2);
                 }
             };
-            backup(&base, &output, &object_store_root).await
+            backup(&base, &output, backend.as_ref()).await
         }
         "restore" => {
             let bundle = match &args.backup {
@@ -790,8 +792,8 @@ async fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             };
-            let object_store_root = match resolve_object_store_root(&args) {
-                Ok(root) => root,
+            let backend = match resolve_backend(&args) {
+                Ok(backend) => backend,
                 Err(message) => {
                     eprintln!("qms-admin: {message}");
                     return ExitCode::from(2);
@@ -801,7 +803,7 @@ async fn main() -> ExitCode {
                 &base,
                 &bundle,
                 args.create_database.as_deref(),
-                &object_store_root,
+                backend.as_ref(),
             )
             .await
         }

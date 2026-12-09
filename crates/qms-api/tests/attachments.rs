@@ -337,24 +337,30 @@ async fn a_tampered_stored_body_is_detected_on_read() {
 
 #[tokio::test]
 async fn stored_evidence_bytes_can_never_be_replaced() {
+    use qms_api::storage::filesystem::FilesystemBackend;
+    use qms_api::storage::ObjectBackend;
+
     let app = create_app().await;
-    let store = qms_api::storage::ObjectStore::new(app.object_store_root.clone());
+    let store = FilesystemBackend::new(app.object_store_root.clone());
     let hash = content_hash(b"original evidence bytes");
 
     store
         .put(TENANT_A, &hash, b"original evidence bytes")
+        .await
         .expect("first store");
     store
         .put(TENANT_A, &hash, b"original evidence bytes")
+        .await
         .expect("storing the same bytes again is a no-op");
 
     let refusal = store
         .put(TENANT_A, &hash, b"replacement bytes")
+        .await
         .expect_err("stored evidence must be immutable");
     assert_eq!(refusal.status, StatusCode::CONFLICT);
     assert_eq!(refusal.code, "ATTACHMENT_CONTENT_IMMUTABLE");
     assert_eq!(
-        store.get(TENANT_A, &hash).expect("read"),
+        store.get(TENANT_A, &hash).await.expect("read"),
         b"original evidence bytes".to_vec()
     );
 

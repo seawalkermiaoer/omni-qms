@@ -17,7 +17,6 @@ use crate::db::{append_audit, begin_tenant, AuditParams, Tx};
 use crate::error::{ApiError, ApiResult};
 use crate::routes::{json_response, security_audit, AuthorizeExt, ReqCtx};
 use crate::state::AppState;
-use crate::storage::ObjectStore;
 use qms_kernel::attachment::verify_content;
 use qms_kernel::gate::{Action, IdentityKind};
 
@@ -97,7 +96,7 @@ async fn export_rows(tx: &mut Tx, sql: &str, tenant_id: Uuid, limit: i64) -> Api
 /// believe it had carried its evidence out, so a missing or altered object
 /// refuses the whole export and says which attachment could not be carried.
 async fn carry_evidence(state: &AppState, ctx: &ReqCtx, items: &mut [Value]) -> ApiResult<()> {
-    let store = ObjectStore::new(state.config().object_store_root.clone());
+    let store = state.objects();
     let mut reason = "MISSING";
     let mut unavailable: Vec<Value> = Vec::new();
 
@@ -106,7 +105,7 @@ async fn carry_evidence(state: &AppState, ctx: &ReqCtx, items: &mut [Value]) -> 
             .as_str()
             .unwrap_or_default()
             .to_string();
-        match store.get(ctx.tenant_id(), &content_hash) {
+        match store.get(ctx.tenant_id(), &content_hash).await {
             Ok(bytes) => match verify_content(&bytes, &content_hash) {
                 Ok(()) => {
                     item["content_base64"] = json!(STANDARD.encode(&bytes));

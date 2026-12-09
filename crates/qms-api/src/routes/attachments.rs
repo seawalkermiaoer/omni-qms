@@ -24,7 +24,6 @@ use crate::routes::{
     json_response, parse_body, parse_uuid, req_str, req_uuid, AuthorizeExt, ReqCtx,
 };
 use crate::state::AppState;
-use crate::storage::ObjectStore;
 use qms_kernel::attachment::{
     build_metadata, verify_content, AttachmentError, MAX_ATTACHMENT_BYTES,
 };
@@ -156,11 +155,10 @@ pub async fn capture_attachment(
         ));
     }
 
-    ObjectStore::new(state.config().object_store_root.clone()).put(
-        ctx.tenant_id(),
-        &metadata.content_hash,
-        &bytes,
-    )?;
+    state
+        .objects()
+        .put(ctx.tenant_id(), &metadata.content_hash, &bytes)
+        .await?;
 
     let id = Uuid::new_v4();
     let row = sqlx::query(&format!(
@@ -316,8 +314,7 @@ pub async fn attachment_content(
     let content_hash = row.get::<String, _>("content_hash");
     let content_type = row.get::<String, _>("content_type");
 
-    let bytes = ObjectStore::new(state.config().object_store_root.clone())
-        .get(ctx.tenant_id(), &content_hash)?;
+    let bytes = state.objects().get(ctx.tenant_id(), &content_hash).await?;
     verify_content(&bytes, &content_hash).map_err(attachment_error)?;
 
     Ok(json_response(

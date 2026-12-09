@@ -210,7 +210,9 @@ pub async fn create_app() -> TestApp {
 
     let mut config = AppConfig::from_env_for_tests(app_parsed.as_str());
     let object_store_root = std::env::temp_dir().join(format!("qms-objects-{database}"));
-    config.object_store_root = object_store_root.clone();
+    config.object_store = qms_api::config::ObjectStoreConfig::Filesystem {
+        root: object_store_root.clone(),
+    };
     let state = AppState::new(config, app_pool.clone());
     let router = qms_api::build_router(state);
 
@@ -253,7 +255,9 @@ pub async fn app_for_database(database: &str, object_store_root: std::path::Path
         .expect("connect existing database as app role");
 
     let mut config = AppConfig::from_env_for_tests(app_parsed.as_str());
-    config.object_store_root = object_store_root.clone();
+    config.object_store = qms_api::config::ObjectStoreConfig::Filesystem {
+        root: object_store_root.clone(),
+    };
     let state = AppState::new(config, app_pool.clone());
     let router = qms_api::build_router(state);
 

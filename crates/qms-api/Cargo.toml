@@ -23,6 +23,13 @@ path = "src/bin/qms-admin.rs"
 name = "qms-outbox-worker"
 path = "src/bin/qms-outbox-worker.rs"
 
+[features]
+default = []
+# Optional S3-compatible object store backend (RustFS / Aliyun OSS / Tencent COS).
+# Kept off by default so the dev/CI/e2e build stays filesystem-only and light;
+# the AWS SDK is compiled only when this feature is enabled.
+s3 = ["dep:aws-config", "dep:aws-sdk-s3", "dep:aws-credential-types"]
+
 [dependencies]
 qms-kernel = { path = "../qms-kernel" }
 axum.workspace = true
@@ -35,8 +42,15 @@ chrono.workspace = true
 argon2.workspace = true
 sm3.workspace = true
 thiserror.workspace = true
+async-trait.workspace = true
 base64 = "0.22"
 url = "2.5"
+# Pinned: newer mio pulls windows-sys 0.61, whose .dll-suffixed link names the
+# vendored windows-link cannot resolve against the bundled windows-gnu toolchain.
+mio = "=1.0.1"
+aws-config = { version = "1", optional = true }
+aws-sdk-s3 = { version = "1", optional = true }
+aws-credential-types = { version = "1", optional = true }
 
 [dev-dependencies]
 tower.workspace = true
