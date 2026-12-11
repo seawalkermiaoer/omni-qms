@@ -10,6 +10,7 @@ import { SourceFreshnessSection } from '@/features/sync/SourceFreshnessSection'
 import { AuditVerifyPanel } from '@/features/audit/AuditVerifyPanel'
 import { AutoOqPanel } from '@/features/autooq/AutoOqPanel'
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary'
+import { DraftScopeProvider } from '@/shared/lib/useDraftState'
 import { SessionProvider, useSession } from '@/shared/auth/session'
 import { i18n, LOCALE_STORAGE_KEY, translateError, useTranslation } from '@/shared/i18n'
 import { navigation, objectTypes, NAVIGATION_COLLAPSED_KEY, NAVIGATION_COLLAPSED_GROUPS_KEY } from '@/shared/navigation'
@@ -105,7 +106,9 @@ function AppGate({ dataApi, objectsApi }: { dataApi: QmsDataApi; objectsApi: Obj
     )
   }
 
-  return <ApplicationShell dataApi={dataApi} objectsApi={objectsApi} />
+  return <DraftScopeProvider key={`${actor.tenant_id}:${actor.id}`} scope={`${actor.tenant_id}:${actor.id}`}>
+    <ApplicationShell dataApi={dataApi} objectsApi={objectsApi} />
+  </DraftScopeProvider>
 }
 
 function ApplicationShell({ dataApi, objectsApi }: { dataApi: QmsDataApi; objectsApi: ObjectsApi }) {

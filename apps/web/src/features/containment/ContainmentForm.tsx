@@ -1,5 +1,7 @@
 import { useState } from 'react'
-import { useTranslation } from '@/shared/i18n'
+import { translateError, useTranslation } from '@/shared/i18n'
+import { DraftActions } from '@/shared/components/DraftActions'
+import { useDraftState } from '@/shared/lib/useDraftState'
 import type { AuthorizationKind, ContainmentActionType } from '@/shared/types'
 
 export const containmentActionTypes: ContainmentActionType[] = [
@@ -30,24 +32,31 @@ export interface ContainmentDraft {
 }
 
 export interface ContainmentFormProps {
-  onSubmit: (input: ContainmentDraft) => void
+  draftScope?: string
+  onSubmit: (input: ContainmentDraft) => void | Promise<void>
 }
 
-export function ContainmentForm({ onSubmit }: ContainmentFormProps) {
+export function ContainmentForm({ draftScope, onSubmit }: ContainmentFormProps) {
   const { t } = useTranslation()
-  const [actionType, setActionType] = useState<ContainmentActionType>('LOT_HOLD')
-  const [holdReason, setHoldReason] = useState('')
-  const [targetSourceSystem, setTargetSourceSystem] = useState('')
-  const [targetRef, setTargetRef] = useState('')
-  const [targetVersion, setTargetVersion] = useState('')
-  const [authorizationKind, setAuthorizationKind] = useState<AuthorizationKind>('HUMAN_DECISION')
-  const [authorizationReference, setAuthorizationReference] = useState('')
-  const [quantity, setQuantity] = useState('')
-  const [unit, setUnit] = useState('kg')
-  const [deadlineAt, setDeadlineAt] = useState('')
+  const [values, setValues, draft] = useDraftState(draftScope ?? 'containment:new', {
+    actionType: 'LOT_HOLD' as ContainmentActionType,
+    holdReason: '',
+    targetSourceSystem: '',
+    targetRef: '',
+    targetVersion: '',
+    authorizationKind: 'HUMAN_DECISION' as AuthorizationKind,
+    authorizationReference: '',
+    quantity: '',
+    unit: 'kg',
+    deadlineAt: '',
+  })
+  const { actionType, holdReason, targetSourceSystem, targetRef, targetVersion,
+    authorizationKind, authorizationReference, quantity, unit, deadlineAt } = values
   const [error, setError] = useState<string | null>(null)
+  const [failure, setFailure] = useState<{ cause: unknown } | null>(null)
+  const [busy, setBusy] = useState(false)
 
-  const submit = () => {
+  const submit = async () => {
     if (holdReason.trim() === '') {
       setError('containment.validation.holdReason')
       return
@@ -82,31 +91,43 @@ export function ContainmentForm({ onSubmit }: ContainmentFormProps) {
       return
     }
 
+    if (busy) return
     setError(null)
-    onSubmit({
-      actionType,
-      holdReason: holdReason.trim(),
-      targetSourceSystem: targetSourceSystem.trim(),
-      targetRef: targetRef.trim(),
-      targetVersion: targetVersion.trim(),
-      authorizationKind,
-      authorizationReference: authorizationReference.trim(),
-      quantity: parsedQuantity,
-      unit: unit.trim(),
-      deadlineAt: deadlineAt.trim(),
-    })
+    setFailure(null)
+    setBusy(true)
+    try {
+      await onSubmit({
+        actionType,
+        holdReason: holdReason.trim(),
+        targetSourceSystem: targetSourceSystem.trim(),
+        targetRef: targetRef.trim(),
+        targetVersion: targetVersion.trim(),
+        authorizationKind,
+        authorizationReference: authorizationReference.trim(),
+        quantity: parsedQuantity,
+        unit: unit.trim(),
+        deadlineAt: deadlineAt.trim(),
+      })
+      draft.clear()
+    } catch (cause) {
+      setFailure({ cause })
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
-    <section className="containment-form">
+    <section className="containment-form" data-draft-form>
       <h3>{t('containment.submit')}</h3>
       {error !== null && <p role="alert">{t(error)}</p>}
+      {failure !== null && <p role="alert">{translateError(failure.cause, 'workbench.containmentFailed')}</p>}
 
+      <fieldset disabled={busy}>
       <label htmlFor="containment-action-type">{t('containment.actionType')}</label>
       <select
         id="containment-action-type"
         value={actionType}
-        onChange={(event) => setActionType(event.target.value as ContainmentActionType)}
+        onChange={(event) => setValues({ ...values, actionType: event.target.value as ContainmentActionType })}
       >
         {containmentActionTypes.map((type) => (
           <option key={type} value={type}>
@@ -120,7 +141,7 @@ export function ContainmentForm({ onSubmit }: ContainmentFormProps) {
         id="containment-hold-reason"
         type="text"
         value={holdReason}
-        onChange={(event) => setHoldReason(event.target.value)}
+        onChange={(event) => setValues({ ...values, holdReason: event.target.value })}
       />
 
       <label htmlFor="containment-target-system">{t('containment.targetSystem')}</label>
@@ -128,7 +149,7 @@ export function ContainmentForm({ onSubmit }: ContainmentFormProps) {
         id="containment-target-system"
         type="text"
         value={targetSourceSystem}
-        onChange={(event) => setTargetSourceSystem(event.target.value)}
+        onChange={(event) => setValues({ ...values, targetSourceSystem: event.target.value })}
       />
 
       <label htmlFor="containment-target-ref">{t('containment.targetRef')}</label>
@@ -136,7 +157,7 @@ export function ContainmentForm({ onSubmit }: ContainmentFormProps) {
         id="containment-target-ref"
         type="text"
         value={targetRef}
-        onChange={(event) => setTargetRef(event.target.value)}
+        onChange={(event) => setValues({ ...values, targetRef: event.target.value })}
       />
 
       <label htmlFor="containment-target-version">{t('containment.targetVersion')}</label>
@@ -144,14 +165,14 @@ export function ContainmentForm({ onSubmit }: ContainmentFormProps) {
         id="containment-target-version"
         type="text"
         value={targetVersion}
-        onChange={(event) => setTargetVersion(event.target.value)}
+        onChange={(event) => setValues({ ...values, targetVersion: event.target.value })}
       />
 
       <label htmlFor="containment-authorization-kind">{t('containment.authorizationKind')}</label>
       <select
         id="containment-authorization-kind"
         value={authorizationKind}
-        onChange={(event) => setAuthorizationKind(event.target.value as AuthorizationKind)}
+        onChange={(event) => setValues({ ...values, authorizationKind: event.target.value as AuthorizationKind })}
       >
         {authorizationKinds.map((kind) => (
           <option key={kind} value={kind}>
@@ -165,7 +186,7 @@ export function ContainmentForm({ onSubmit }: ContainmentFormProps) {
         id="containment-authorization-reference"
         type="text"
         value={authorizationReference}
-        onChange={(event) => setAuthorizationReference(event.target.value)}
+        onChange={(event) => setValues({ ...values, authorizationReference: event.target.value })}
       />
 
       <label htmlFor="containment-quantity">{t('containment.quantity')}</label>
@@ -173,7 +194,7 @@ export function ContainmentForm({ onSubmit }: ContainmentFormProps) {
         id="containment-quantity"
         type="number"
         value={quantity}
-        onChange={(event) => setQuantity(event.target.value)}
+        onChange={(event) => setValues({ ...values, quantity: event.target.value })}
       />
 
       <label htmlFor="containment-unit">{t('containment.unit')}</label>
@@ -181,7 +202,7 @@ export function ContainmentForm({ onSubmit }: ContainmentFormProps) {
         id="containment-unit"
         type="text"
         value={unit}
-        onChange={(event) => setUnit(event.target.value)}
+        onChange={(event) => setValues({ ...values, unit: event.target.value })}
       />
 
       <label htmlFor="containment-deadline">{t('containment.deadline')}</label>
@@ -189,12 +210,14 @@ export function ContainmentForm({ onSubmit }: ContainmentFormProps) {
         id="containment-deadline"
         type="text"
         value={deadlineAt}
-        onChange={(event) => setDeadlineAt(event.target.value)}
+        onChange={(event) => setValues({ ...values, deadlineAt: event.target.value })}
       />
 
-      <button type="button" onClick={submit}>
+      <DraftActions draft={draft} busy={busy} />
+      <button type="button" disabled={busy} onClick={() => void submit()}>
         {t('containment.submit')}
       </button>
+      </fieldset>
     </section>
   )
 }

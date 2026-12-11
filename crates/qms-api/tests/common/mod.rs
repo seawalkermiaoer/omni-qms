@@ -22,6 +22,8 @@ use uuid::Uuid;
 
 pub const TENANT_A: Uuid = Uuid::from_u128(0x1111_1111_1111_1111_1111_1111_1111_1111);
 pub const TENANT_B: Uuid = Uuid::from_u128(0x2222_2222_2222_2222_2222_2222_2222_2222);
+pub const COMPANY_A: &str = "Synthetic Tenant A (development only)";
+pub const COMPANY_B: &str = "Synthetic Tenant B (development only)";
 
 pub const QA_ACTOR_ID: Uuid = Uuid::from_u128(0xaaaa_0000_0000_0000_0000_0000_0000_0001);
 pub const AGENT_ACTOR_ID: Uuid = Uuid::from_u128(0xaaaa_0000_0000_0000_0000_0000_0000_0002);
@@ -394,9 +396,27 @@ pub fn idem_key() -> String {
 }
 
 pub async fn login(app: &TestApp, email: &str, password: &str) -> String {
+    let company_name = if email == "qa-b@example.test" {
+        COMPANY_B
+    } else {
+        COMPANY_A
+    };
+    login_for_company(app, company_name, email, password).await
+}
+
+pub async fn login_for_company(
+    app: &TestApp,
+    company_name: &str,
+    email: &str,
+    password: &str,
+) -> String {
     let (status, body) = send(
         app,
-        Req::post("/api/v1/auth/login").body(json!({"email": email, "password": password})),
+        Req::post("/api/v1/auth/login").body(json!({
+            "company_name": company_name,
+            "email": email,
+            "password": password
+        })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "login failed: {body}");
@@ -412,7 +432,7 @@ pub async fn director_token(app: &TestApp) -> String {
 }
 
 pub async fn tenant_b_token(app: &TestApp) -> String {
-    login(app, "qa-b@example.test", "QaPass456!").await
+    login_for_company(app, COMPANY_B, "qa-b@example.test", "QaPass456!").await
 }
 
 pub fn error_code(body: &Value) -> String {

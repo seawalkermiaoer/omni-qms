@@ -302,6 +302,14 @@ const ROUTES: &[RouteDoc] = &[
     },
     RouteDoc {
         path: "/capas",
+        method: "get",
+        tag: "capa",
+        summary: "Lists persisted CAPA plans with an optional event filter",
+        path_params: &[],
+        request_body: false,
+    },
+    RouteDoc {
+        path: "/capas",
         method: "post",
         tag: "capa",
         summary: "Opens a CAPA plan with root-cause evidence and an independent reviewer",
@@ -866,9 +874,22 @@ fn paths() -> Map<String, Value> {
             }
         });
         if route.request_body {
+            let schema = if route.path == "/auth/login" && route.method == "post" {
+                json!({
+                    "type": "object",
+                    "required": ["company_name", "email", "password"],
+                    "properties": {
+                        "company_name": { "type": "string", "minLength": 1 },
+                        "email": { "type": "string", "format": "email" },
+                        "password": { "type": "string", "writeOnly": true }
+                    }
+                })
+            } else {
+                json!({ "type": "object" })
+            };
             operation["requestBody"] = json!({
                 "required": true,
-                "content": { "application/json": { "schema": { "type": "object" } } }
+                "content": { "application/json": { "schema": schema } }
             });
         }
         let entry = paths

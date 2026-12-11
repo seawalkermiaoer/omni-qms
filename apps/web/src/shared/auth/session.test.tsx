@@ -47,7 +47,7 @@ function Probe() {
       <span data-testid="status">{status}</span>
       <span data-testid="token">{token ?? 'none'}</span>
       <span data-testid="actor">{current?.display_name ?? 'none'}</span>
-      <button onClick={() => void login({ email: 'qa@example.test', password: 'QaPass123!' })}>
+      <button onClick={() => void login({ company_name: 'Synthetic Tenant A (development only)', email: 'qa@example.test', password: 'QaPass123!' })}>
         登录
       </button>
       <button onClick={logout}>登出</button>
@@ -82,6 +82,9 @@ describe('会话状态', () => {
     await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('authenticated'))
     expect(screen.getByTestId('actor')).toHaveTextContent('张工')
     expect(storage.getItem('qms.session.token')).toBe('tok-1')
+    expect(api.login).toHaveBeenCalledWith({
+      company_name: 'Synthetic Tenant A (development only)', email: 'qa@example.test', password: 'QaPass123!',
+    })
     expect(api.me).toHaveBeenCalledTimes(1)
   })
 

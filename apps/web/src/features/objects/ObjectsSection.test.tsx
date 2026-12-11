@@ -121,7 +121,531 @@ function renderSection(api: ObjectsApi, props: Pick<ObjectsSectionProps, 'object
   )
 }
 
+async function saveDrafts(user: Pick<ReturnType<typeof userEvent.setup>, 'click'> = userEvent) {
+  for (const button of screen.getAllByRole('button', { name: '保存草稿' })) await user.click(button)
+}
+
 describe('对象工作台', () => {
+  it.each(['transition', 'esign'] as const)('%s 成功刷新版本只清编辑，保留关联当前输入和已存快照', async (operation) => {
+    let live: ObjectRecord = { ...changeRecord, status: operation === 'transition' ? 'DRAFT' : 'UNDER_REVIEW' }
+    const write = vi.fn(async () => { live = { ...live, version: 3, status: operation === 'transition' ? 'UNDER_REVIEW' : 'APPROVED' }; return live })
+    const api = fakeApi({ getRecord: vi.fn(async () => live), [operation === 'transition' ? 'transitionRecord' : 'esignRecord']: write })
+    const user = userEvent.setup()
+    const view = renderSection(api, { objectType: 'ChangeControl' })
+    await user.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
+    await user.type(await screen.findByLabelText('变更原因'), '提交原因')
+    await user.click(screen.getByLabelText('附加字段 JSON'))
+    await user.paste('{"reviewed":true}')
+    await user.selectOptions(screen.getByLabelText('关联对象类型'), 'TrainingRecord')
+    await user.selectOptions(screen.getByLabelText('关联记录'), 'tr-1')
+    await saveDrafts(user)
+    const linkKey = 'qms.draft.v1:standalone:objects:ChangeControl:cc-1:link'
+    const savedLinks = localStorage.getItem(linkKey)
+    expect(savedLinks).not.toBeNull()
+    await user.selectOptions(screen.getByLabelText('关联对象类型'), 'ChangeControl')
+    await user.selectOptions(screen.getByLabelText('关联记录'), 'cc-1')
+    if (operation === 'esign') {
+      await user.click(screen.getByRole('button', { name: '签署并流转到已批准' }))
+      await user.type(screen.getByLabelText('签名密码'), 'TransientPassword!')
+      await user.click(screen.getByRole('button', { name: '确认签署' }))
+    } else await user.click(screen.getByRole('button', { name: '流转到评审中' }))
+    await screen.findByText(`状态 ${operation === 'transition' ? '评审中' : '已批准'} · 版本 3`)
+    await waitFor(() => expect(screen.getByRole('button', { name: '关闭抽屉' })).toBeEnabled())
+    expect(screen.getByLabelText('变更原因')).toHaveValue('')
+    expect(screen.getByLabelText('附加字段 JSON')).toHaveValue('')
+    expect(screen.getByLabelText('关联对象类型')).toHaveValue('ChangeControl')
+    expect(screen.getByLabelText('关联记录')).toHaveValue('cc-1')
+    expect(localStorage.getItem(linkKey)).toBe(savedLinks)
+    expect(localStorage.getItem('qms.draft.v1:standalone:objects:ChangeControl:cc-1:v2:edit')).toBeNull()
+    await user.click(screen.getByRole('button', { name: '关闭抽屉' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('有未保存的修改')
+    await user.click(screen.getByRole('button', { name: '放弃修改并关闭' }))
+    view.unmount()
+    renderSection(api, { objectType: 'ChangeControl' })
+    await user.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
+    expect(await screen.findByLabelText('关联对象类型')).toHaveValue('TrainingRecord')
+    await waitFor(() => expect(screen.getByLabelText('关联记录')).toHaveValue('tr-1'))
+  })
+
+  it('关联成功将编辑当前输入与已存快照分别保留到返回版本，外部版本不恢复', async () => {
+    let live = changeRecord
+    const api = fakeApi({
+      getRecord: vi.fn(async () => live),
+      reviseRecord: vi.fn(async () => { live = { ...live, version: 3, linkedRefs: [{ objectType: 'TrainingRecord', id: 'tr-1' }] }; return live }),
+    })
+    const user = userEvent.setup()
+    let view = renderSection(api, { objectType: 'ChangeControl' })
+    await user.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
+    await user.type(await screen.findByLabelText('变更原因'), '已存原因')
+    await user.click(screen.getByLabelText('附加字段 JSON'))
+    await user.paste('{尚未完成')
+    await user.selectOptions(screen.getByLabelText('关联对象类型'), 'TrainingRecord')
+    await user.selectOptions(screen.getByLabelText('关联记录'), 'tr-1')
+    await saveDrafts(user)
+    await user.type(screen.getByLabelText('变更原因'), ' / 最新未存')
+    await user.click(screen.getByRole('button', { name: '添加关联' }))
+    await screen.findByText('状态 评审中 · 版本 3')
+    await waitFor(() => expect(screen.getByRole('button', { name: '关闭抽屉' })).toBeEnabled())
+    expect(screen.getByLabelText('变更原因')).toHaveValue('已存原因 / 最新未存')
+    expect(screen.getByLabelText('附加字段 JSON')).toHaveValue('{尚未完成')
+    expect(screen.getByLabelText('关联对象类型')).toHaveValue('')
+    expect(screen.getByLabelText('关联记录')).toHaveValue('')
+    expect(localStorage.getItem('qms.draft.v1:standalone:objects:ChangeControl:cc-1:link')).toBeNull()
+    const nextKey = 'qms.draft.v1:standalone:objects:ChangeControl:cc-1:v3:edit'
+    expect(JSON.parse(localStorage.getItem(nextKey) ?? 'null')).toEqual({ value: { reason: '已存原因', patchText: '{尚未完成' } })
+    await user.click(screen.getByRole('button', { name: '关闭抽屉' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('有未保存的修改')
+    await user.click(screen.getByRole('button', { name: '放弃修改并关闭' }))
+    view.unmount()
+    view = renderSection(api, { objectType: 'ChangeControl' })
+    await user.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
+    expect(await screen.findByLabelText('变更原因')).toHaveValue('已存原因')
+    expect(screen.getByLabelText('附加字段 JSON')).toHaveValue('{尚未完成')
+    view.unmount()
+    live = { ...live, version: 4 }
+    renderSection(api, { objectType: 'ChangeControl' })
+    await user.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
+    expect(await screen.findByLabelText('变更原因')).toHaveValue('')
+    expect(screen.getByLabelText('附加字段 JSON')).toHaveValue('')
+    expect(localStorage.getItem(nextKey)).not.toBeNull()
+  })
+
+  it.each(['saved', 'unsaved'] as const)('关联成功保留 %s 编辑，不自动保存未存内容', async (mode) => {
+    let live = changeRecord
+    const api = fakeApi({ getRecord: vi.fn(async () => live), reviseRecord: vi.fn(async () => { live = { ...live, version: 3 }; return live }) })
+    const user = userEvent.setup()
+    renderSection(api, { objectType: 'ChangeControl' })
+    await user.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
+    await user.type(await screen.findByLabelText('变更原因'), '未提交的原因')
+    if (mode === 'saved') await saveDrafts(user)
+    await user.selectOptions(screen.getByLabelText('关联对象类型'), 'TrainingRecord')
+    await user.selectOptions(screen.getByLabelText('关联记录'), 'tr-1')
+    await user.click(screen.getByRole('button', { name: '添加关联' }))
+    await screen.findByText('状态 评审中 · 版本 3')
+    await waitFor(() => expect(screen.getByRole('button', { name: '关闭抽屉' })).toBeEnabled())
+    expect(screen.getByLabelText('变更原因')).toHaveValue('未提交的原因')
+    const saved = localStorage.getItem('qms.draft.v1:standalone:objects:ChangeControl:cc-1:v3:edit')
+    if (mode === 'saved') expect(saved).not.toBeNull()
+    else expect(saved).toBeNull()
+    await user.click(screen.getByRole('button', { name: '关闭抽屉' }))
+    if (mode === 'saved') expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    else expect(screen.getByRole('alert')).toHaveTextContent('有未保存的修改')
+  })
+
+  it.each(['transition', 'esign', 'link'] as const)('%s 延迟期间禁用所有编辑、操作和关闭，失败保留输入和快照', async (operation) => {
+    let reject!: (error: Error) => void
+    const pending = new Promise<ObjectRecord>((_, fail) => { reject = fail })
+    const write = vi.fn(() => pending)
+    const api = fakeApi({
+      getRecord: vi.fn(async () => ({ ...changeRecord, status: operation === 'transition' ? 'DRAFT' : 'UNDER_REVIEW' })),
+      [operation === 'transition' ? 'transitionRecord' : operation === 'esign' ? 'esignRecord' : 'reviseRecord']: write,
+    })
+    const user = userEvent.setup()
+    renderSection(api, { objectType: 'ChangeControl' })
+    await user.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
+    await user.type(await screen.findByLabelText('变更原因'), '原始原因')
+    await user.click(screen.getByLabelText('附加字段 JSON'))
+    await user.paste('{"kept":true}')
+    await user.selectOptions(screen.getByLabelText('关联对象类型'), 'TrainingRecord')
+    await user.selectOptions(screen.getByLabelText('关联记录'), 'tr-1')
+    await saveDrafts(user)
+    if (operation !== 'transition') {
+      await user.click(screen.getByRole('button', { name: '签署并流转到已批准' }))
+      await user.type(screen.getByLabelText('签名密码'), 'KeepPassword!')
+    }
+    const saved = Object.values(localStorage).join('')
+    await user.click(screen.getByRole('button', { name: operation === 'transition' ? '流转到评审中' : operation === 'esign' ? '确认签署' : '添加关联' }))
+    await waitFor(() => expect(write).toHaveBeenCalledOnce())
+    for (const field of ['变更原因', '附加字段 JSON', '关联对象类型', '关联记录', ...(operation === 'transition' ? [] : ['签名密码'])]) {
+      expect(screen.getByLabelText(field)).toBeDisabled()
+    }
+    for (const button of within(screen.getByRole('dialog')).getAllByRole('button')) expect(button).toBeDisabled()
+    await user.type(screen.getByLabelText('变更原因'), '不应写入')
+    if (operation !== 'transition') await user.type(screen.getByLabelText('签名密码'), '不应写入')
+    await user.click(screen.getByRole('button', { name: '关闭抽屉' }))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    await act(async () => reject(new Error('WRITE_REJECTED')))
+    expect(await screen.findByRole('alert')).toHaveTextContent('WRITE_REJECTED')
+    expect(screen.getByLabelText('变更原因')).toHaveValue('原始原因')
+    expect(screen.getByLabelText('附加字段 JSON')).toHaveValue('{"kept":true}')
+    expect(screen.getByLabelText('关联对象类型')).toHaveValue('TrainingRecord')
+    expect(screen.getByLabelText('关联记录')).toHaveValue('tr-1')
+    if (operation !== 'transition') expect(screen.getByLabelText('签名密码')).toHaveValue('KeepPassword!')
+    expect(Object.values(localStorage).join('')).toBe(saved)
+  })
+
+  it('关联成功等待刷新期间仍锁定输入，保留编辑草稿与密码关闭保护', async () => {
+    const updated: ObjectRecord = { ...changeRecord, version: 3 }
+    let resolveRefresh!: (value: ObjectRecord) => void
+    const refresh = new Promise<ObjectRecord>((resolve) => { resolveRefresh = resolve })
+    const api = fakeApi({
+      getRecord: vi.fn().mockResolvedValueOnce(changeRecord).mockImplementation(() => refresh),
+      reviseRecord: vi.fn(async () => updated),
+    })
+    const user = userEvent.setup()
+    renderSection(api, { objectType: 'ChangeControl' })
+    await user.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
+    await user.type(await screen.findByLabelText('变更原因'), '保留编辑')
+    await user.selectOptions(screen.getByLabelText('关联对象类型'), 'TrainingRecord')
+    await user.selectOptions(screen.getByLabelText('关联记录'), 'tr-1')
+    await saveDrafts(user)
+    await user.click(screen.getByRole('button', { name: '签署并流转到已批准' }))
+    await user.type(screen.getByLabelText('签名密码'), 'UnsubmittedPassword!')
+    await user.click(screen.getByRole('button', { name: '添加关联' }))
+    await screen.findByText('状态 评审中 · 版本 3')
+    expect(screen.getByLabelText('变更原因')).toHaveValue('保留编辑')
+    expect(screen.getByLabelText('变更原因')).toBeDisabled()
+    expect(screen.getByLabelText('签名密码')).toBeDisabled()
+    expect(screen.getByRole('button', { name: '关闭抽屉' })).toBeDisabled()
+    await user.type(screen.getByLabelText('签名密码'), '不应写入')
+    expect(screen.getByLabelText('签名密码')).toHaveValue('UnsubmittedPassword!')
+    await act(async () => resolveRefresh(updated))
+    await waitFor(() => expect(screen.getByRole('button', { name: '关闭抽屉' })).toBeEnabled())
+    expect(screen.getByLabelText('变更原因')).toHaveValue('保留编辑')
+    expect(screen.getByLabelText('签名密码')).toHaveValue('UnsubmittedPassword!')
+    expect(Object.values(localStorage).join('')).not.toContain('UnsubmittedPassword!')
+    await user.click(screen.getByRole('button', { name: '关闭抽屉' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('有未保存的修改')
+    await user.click(screen.getByRole('button', { name: '继续编辑' }))
+    await user.click(screen.getByRole('button', { name: '取消签署' }))
+    await user.click(screen.getByRole('button', { name: '关闭抽屉' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(api.esignRecord).not.toHaveBeenCalled()
+  })
+
+  it('保存编辑或关联草稿不能取消密码关闭保护，取消签署清密码但不清草稿', async () => {
+    const api = fakeApi()
+    const user = userEvent.setup()
+    renderSection(api, { objectType: 'ChangeControl' })
+    await user.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
+    await user.type(await screen.findByLabelText('变更原因'), '保留草稿')
+    await user.click(screen.getByRole('button', { name: '签署并流转到已批准' }))
+    await user.type(screen.getByLabelText('签名密码'), 'SecretOnlyInMemory!')
+    await saveDrafts(user)
+    expect(Object.values(localStorage).join('')).not.toContain('SecretOnlyInMemory!')
+    await user.click(screen.getByRole('button', { name: '关闭抽屉' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('有未保存的修改')
+    await user.click(screen.getByRole('button', { name: '继续编辑' }))
+    expect(screen.getByLabelText('签名密码')).toHaveValue('SecretOnlyInMemory!')
+    await user.click(screen.getByRole('button', { name: '取消签署' }))
+    await user.click(screen.getByRole('button', { name: '签署并流转到已批准' }))
+    expect(screen.getByLabelText('签名密码')).toHaveValue('')
+    expect(screen.getByLabelText('变更原因')).toHaveValue('保留草稿')
+    await user.click(screen.getByRole('button', { name: '关闭抽屉' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(api.esignRecord).not.toHaveBeenCalled()
+  })
+  it('默认仅显示列表，新增抽屉草稿在关闭与重新挂载后恢复', async () => {
+    const api = fakeApi()
+    const view = renderSection(api, { objectType: 'ChangeControl' })
+    await screen.findByRole('navigation', { name: '变更控制列表' })
+    expect(screen.queryByLabelText('标题')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('变更原因')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '新增记录' }))
+    await userEvent.type(screen.getByLabelText('标题'), '本机未完成记录')
+    await saveDrafts()
+    expect(api.createRecord).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: '关闭抽屉' }))
+    view.unmount()
+    renderSection(api, { objectType: 'ChangeControl' })
+    await userEvent.click(await screen.findByRole('button', { name: '新增记录' }))
+    expect(screen.getByLabelText('标题')).toHaveValue('本机未完成记录')
+    expect(screen.getByLabelText('变更类型')).toHaveValue('')
+  })
+
+  it('创建必填字段阻止提交，但不阻止保存未完成草稿', async () => {
+    const api = fakeApi()
+    renderSection(api, { objectType: 'ChangeControl' })
+    await userEvent.click(await screen.findByRole('button', { name: '新增记录' }))
+
+    expect(screen.getByLabelText('标题')).toBeRequired()
+    expect(screen.getByLabelText('变更类型')).toBeRequired()
+    await userEvent.click(screen.getByRole('button', { name: '创建记录' }))
+    expect(api.createRecord).not.toHaveBeenCalled()
+    await userEvent.type(screen.getByLabelText('标题'), '尚未填写类型')
+    await userEvent.click(screen.getByRole('button', { name: '创建记录' }))
+    expect(api.createRecord).not.toHaveBeenCalled()
+    await saveDrafts()
+
+    expect(localStorage.getItem('qms.draft.v1:standalone:objects:ChangeControl:create')).toBe(
+      JSON.stringify({ value: { title: '尚未填写类型' } }),
+    )
+    expect(screen.getByText('草稿已保存到本机，重新打开可继续编辑。')).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: '新建变更控制' })).toBeInTheDocument()
+    expect(api.createRecord).not.toHaveBeenCalled()
+  })
+
+  it('创建成功清理本机草稿并关闭抽屉回列表，不自动打开返回记录', async () => {
+    const api = fakeApi()
+    const view = renderSection(api, { objectType: 'ChangeControl' })
+    const draftKey = 'qms.draft.v1:standalone:objects:ChangeControl:create'
+    await userEvent.click(await screen.findByRole('button', { name: '新增记录' }))
+    await userEvent.type(screen.getByLabelText('标题'), '新提交的变更')
+    await userEvent.type(screen.getByLabelText('变更类型'), 'PROCESS')
+    await saveDrafts()
+    expect(localStorage.getItem(draftKey)).not.toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: '创建记录' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(api.createRecord).toHaveBeenCalledExactlyOnceWith({
+      objectType: 'ChangeControl',
+      payload: { title: '新提交的变更', change_type: 'PROCESS' },
+    })
+    expect(localStorage.getItem(draftKey)).toBeNull()
+    expect(screen.queryByText('已存草稿')).not.toBeInTheDocument()
+    const list = screen.getByRole('navigation', { name: '变更控制列表' })
+    expect(within(list).getByRole('button', { name: 'Retort cycle change' })).toHaveAttribute('aria-current', 'false')
+    expect(api.getRecord).not.toHaveBeenCalled()
+    await waitFor(() => expect(api.listRecords).toHaveBeenCalledTimes(2))
+
+    await userEvent.click(screen.getByRole('button', { name: '新增记录' }))
+    expect(screen.getByLabelText('标题')).toHaveValue('')
+    expect(screen.getByLabelText('变更类型')).toHaveValue('')
+    await userEvent.click(screen.getByRole('button', { name: '关闭抽屉' }))
+    view.unmount()
+    renderSection(api, { objectType: 'ChangeControl' })
+    await userEvent.click(await screen.findByRole('button', { name: '新增记录' }))
+    expect(screen.getByLabelText('标题')).toHaveValue('')
+    expect(screen.getByLabelText('变更类型')).toHaveValue('')
+    expect(screen.queryByRole('button', { name: '删除草稿' })).not.toBeInTheDocument()
+  })
+
+  it('创建失败保留抽居读取值与已存草稿，重新保存后可跨挂载恢复', async () => {
+    const api = fakeApi({ createRecord: vi.fn(async () => { throw new Error('CREATE_REJECTED') }) })
+    const view = renderSection(api, { objectType: 'ChangeControl' })
+    const draftKey = 'qms.draft.v1:standalone:objects:ChangeControl:create'
+    await userEvent.click(await screen.findByRole('button', { name: '新增记录' }))
+    await userEvent.type(screen.getByLabelText('标题'), '已保存标题')
+    await userEvent.type(screen.getByLabelText('变更类型'), 'PROCESS')
+    await saveDrafts()
+    const saved = localStorage.getItem(draftKey)
+    await userEvent.clear(screen.getByLabelText('标题'))
+    await userEvent.type(screen.getByLabelText('标题'), '失败时最新标题')
+    await userEvent.click(screen.getByRole('button', { name: '创建记录' }))
+
+    const drawer = screen.getByRole('dialog', { name: '新建变更控制' })
+    expect(await within(drawer).findByRole('alert')).toHaveTextContent('CREATE_REJECTED')
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(screen.getByLabelText('标题')).toHaveValue('失败时最新标题')
+    expect(screen.getByLabelText('变更类型')).toHaveValue('PROCESS')
+    expect(localStorage.getItem(draftKey)).toBe(saved)
+    expect(api.createRecord).toHaveBeenCalledExactlyOnceWith({
+      objectType: 'ChangeControl', payload: { title: '失败时最新标题', change_type: 'PROCESS' },
+    })
+    expect(api.getRecord).not.toHaveBeenCalled()
+    await saveDrafts()
+    await userEvent.click(screen.getByRole('button', { name: '关闭抽屉' }))
+    view.unmount()
+    renderSection(api, { objectType: 'ChangeControl' })
+    await userEvent.click(await screen.findByRole('button', { name: '新增记录' }))
+    expect(screen.getByLabelText('标题')).toHaveValue('失败时最新标题')
+    expect(screen.getByLabelText('变更类型')).toHaveValue('PROCESS')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it.each(['create', 'detail'] as const)('%s 抽屉未保存修改需确认，继续编辑保留输入，放弃后才关闭', async (mode) => {
+    const api = fakeApi()
+    renderSection(api, { objectType: 'ChangeControl' })
+    await userEvent.click(await screen.findByRole('button', {
+      name: mode === 'create' ? '新增记录' : 'Retort cycle change',
+    }))
+    const field = await screen.findByLabelText(mode === 'create' ? '标题' : '变更原因')
+    await userEvent.type(field, '未保存修改')
+    await userEvent.click(screen.getByRole('button', { name: '关闭抽屉' }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent('有未保存的修改。请先保存草稿，或确认放弃本次修改。')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '继续编辑' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(field).toHaveValue('未保存修改')
+    await userEvent.click(screen.getByRole('button', { name: '关闭抽屉' }))
+    await userEvent.click(screen.getByRole('button', { name: '放弃修改并关闭' }))
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('navigation', { name: '变更控制列表' })).toBeInTheDocument()
+    expect(localStorage.length).toBe(0)
+    expect(api.createRecord).not.toHaveBeenCalled()
+    expect(api.reviseRecord).not.toHaveBeenCalled()
+    expect(api.transitionRecord).not.toHaveBeenCalled()
+    expect(api.esignRecord).not.toHaveBeenCalled()
+  })
+
+  it('放弃未保存修改不覆盖之前保存的草稿', async () => {
+    const api = fakeApi()
+    const view = renderSection(api, { objectType: 'ChangeControl' })
+    await userEvent.click(await screen.findByRole('button', { name: '新增记录' }))
+    await userEvent.type(screen.getByLabelText('标题'), '之前已保存')
+    await saveDrafts()
+    await userEvent.type(screen.getByLabelText('标题'), ' / 未保存')
+    await userEvent.click(screen.getByRole('button', { name: '关闭抽屉' }))
+    await userEvent.click(screen.getByRole('button', { name: '放弃修改并关闭' }))
+    view.unmount()
+    renderSection(api, { objectType: 'ChangeControl' })
+    await userEvent.click(await screen.findByRole('button', { name: '新增记录' }))
+    expect(screen.getByLabelText('标题')).toHaveValue('之前已保存')
+    expect(screen.getByLabelText('变更类型')).toHaveValue('')
+    expect(api.createRecord).not.toHaveBeenCalled()
+  })
+
+  it('不同对象类型的创建草稿互不串用，切换与重新挂载后分别恢复', async () => {
+    const api = fakeApi({
+      listContracts: vi.fn(async () => [changeContract, { ...changeContract, name: 'ControlledDocument' }]),
+      listRecords: vi.fn(async () => []),
+    })
+    const view = renderSection(api)
+    const types = await screen.findByRole('navigation', { name: '对象类型' })
+    await userEvent.click(await screen.findByRole('button', { name: '新增记录' }))
+    await userEvent.type(screen.getByLabelText('标题'), '变更草稿')
+    await saveDrafts()
+    await userEvent.click(screen.getByRole('button', { name: '关闭抽屉' }))
+    await userEvent.click(within(types).getByRole('button', { name: '受控文件' }))
+    expect(screen.queryByText('已存草稿')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '新增记录' }))
+    expect(screen.getByLabelText('标题')).toHaveValue('')
+    await userEvent.type(screen.getByLabelText('标题'), '文件草稿')
+    await saveDrafts()
+    await userEvent.click(screen.getByRole('button', { name: '关闭抽屉' }))
+    await userEvent.click(within(types).getByRole('button', { name: '变更控制' }))
+    await userEvent.click(screen.getByRole('button', { name: '新增记录' }))
+    expect(screen.getByLabelText('标题')).toHaveValue('变更草稿')
+    view.unmount()
+
+    renderSection(api, { objectType: 'ControlledDocument' })
+    await userEvent.click(await screen.findByRole('button', { name: '新增记录' }))
+    expect(screen.getByLabelText('标题')).toHaveValue('文件草稿')
+    expect(screen.getByLabelText('变更类型')).toHaveValue('')
+    expect(localStorage.length).toBe(2)
+    expect(api.createRecord).not.toHaveBeenCalled()
+    expect(api.getRecord).not.toHaveBeenCalled()
+  })
+
+  it.each(['record', 'type'] as const)('跨 %s 编辑草稿隔离，原因、未完成 JSON 与关联选择分别恢复', async (target) => {
+    const secondRecord: ObjectRecord = { ...changeRecord, id: 'cc-2', payload: { title: 'Second change', change_type: 'DOCUMENT' } }
+    const api = fakeApi({
+      listRecords: vi.fn(async (objectType: string) => objectType === 'TrainingRecord' ? [trainingRecord] : [changeRecord, secondRecord]),
+      getRecord: vi.fn(async (objectType: string, recordId: string) =>
+        objectType === 'TrainingRecord' ? trainingRecord : recordId === 'cc-2' ? secondRecord : changeRecord,
+      ),
+    })
+    const user = userEvent.setup()
+    const view = renderSection(api)
+    const types = await screen.findByRole('navigation', { name: '对象类型' })
+    await user.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
+    await user.type(await screen.findByLabelText('变更原因'), '第一条原因')
+    await user.click(screen.getByLabelText('附加字段 JSON'))
+    await user.paste('{尚未完成')
+    await user.selectOptions(screen.getByLabelText('关联对象类型'), 'TrainingRecord')
+    await user.selectOptions(await screen.findByLabelText('关联记录'), 'tr-1')
+    await saveDrafts(user)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '关闭抽屉' }))
+
+    if (target === 'type') await user.click(within(types).getByRole('button', { name: '培训记录' }))
+    await user.click(await screen.findByRole('button', { name: target === 'type' ? 'EMP-100' : 'Second change' }))
+    expect(await screen.findByLabelText('变更原因')).toHaveValue('')
+    expect(screen.getByLabelText('附加字段 JSON')).toHaveValue('')
+    expect(screen.getByLabelText('关联对象类型')).toHaveValue('')
+    expect(screen.getByLabelText('关联记录')).toHaveValue('')
+    expect(screen.queryByRole('button', { name: '删除草稿' })).not.toBeInTheDocument()
+    await user.type(screen.getByLabelText('变更原因'), '第二条原因')
+    await user.click(screen.getByLabelText('附加字段 JSON'))
+    await user.paste('{"second":true}')
+    await user.selectOptions(screen.getByLabelText('关联对象类型'), 'ChangeControl')
+    await user.selectOptions(await screen.findByLabelText('关联记录'), 'cc-1')
+    await saveDrafts(user)
+    await user.click(screen.getByRole('button', { name: '关闭抽屉' }))
+    if (target === 'type') await user.click(within(types).getByRole('button', { name: '变更控制' }))
+    await user.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
+    expect(await screen.findByLabelText('变更原因')).toHaveValue('第一条原因')
+    expect(screen.getByLabelText('附加字段 JSON')).toHaveValue('{尚未完成')
+    expect(screen.getByLabelText('关联对象类型')).toHaveValue('TrainingRecord')
+    await waitFor(() => expect(screen.getByLabelText('关联记录')).toHaveValue('tr-1'))
+    view.unmount()
+
+    renderSection(api, { objectType: target === 'type' ? 'TrainingRecord' : 'ChangeControl' })
+    await user.click(await screen.findByRole('button', { name: target === 'type' ? 'EMP-100' : 'Second change' }))
+    expect(await screen.findByLabelText('变更原因')).toHaveValue('第二条原因')
+    expect(screen.getByLabelText('附加字段 JSON')).toHaveValue('{"second":true}')
+    expect(screen.getByLabelText('关联对象类型')).toHaveValue('ChangeControl')
+    await waitFor(() => expect(screen.getByLabelText('关联记录')).toHaveValue('cc-1'))
+    expect(localStorage.length).toBe(4)
+    expect(api.createRecord).not.toHaveBeenCalled()
+    expect(api.reviseRecord).not.toHaveBeenCalled()
+    expect(api.transitionRecord).not.toHaveBeenCalled()
+    expect(api.esignRecord).not.toHaveBeenCalled()
+  })
+
+  it('同一记录的新版本不恢复旧版本编辑草稿，旧版本草稿仍保留', async () => {
+    const api = fakeApi()
+    const user = userEvent.setup()
+    const view = renderSection(api, { objectType: 'ChangeControl' })
+    await user.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
+    await user.type(await screen.findByLabelText('变更原因'), '版本 2 的原因')
+    await saveDrafts(user)
+    const draftKey = 'qms.draft.v1:standalone:objects:ChangeControl:cc-1:v2:edit'
+    const saved = localStorage.getItem(draftKey)
+    expect(saved).not.toBeNull()
+    view.unmount()
+
+    const nextApi = fakeApi({
+      listRecords: vi.fn(async () => [{ ...changeRecord, version: 3 }]),
+      getRecord: vi.fn(async () => ({ ...changeRecord, version: 3 })),
+    })
+    renderSection(nextApi, { objectType: 'ChangeControl' })
+    await user.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
+    expect(await screen.findByLabelText('变更原因')).toHaveValue('')
+    expect(screen.getByText('状态 评审中 · 版本 3')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '删除草稿' })).not.toBeInTheDocument()
+    expect(localStorage.getItem(draftKey)).toBe(saved)
+    expect(localStorage.getItem('qms.draft.v1:standalone:objects:ChangeControl:cc-1:v3:edit')).toBeNull()
+  })
+
+  it('签名密码不落盘，编辑草稿跨挂载恢复后必须重新输入密码', async () => {
+    const api = fakeApi()
+    const user = userEvent.setup()
+    const view = renderSection(api, { objectType: 'ChangeControl' })
+    await user.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
+    await user.type(await screen.findByLabelText('变更原因'), '签署前保存的原因')
+    await user.click(screen.getByLabelText('附加字段 JSON'))
+    await user.paste('{"reviewed":true}')
+    await user.selectOptions(screen.getByLabelText('关联对象类型'), 'TrainingRecord')
+    await user.selectOptions(await screen.findByLabelText('关联记录'), 'tr-1')
+    await user.click(screen.getByRole('button', { name: '签署并流转到已批准' }))
+    await user.type(screen.getByLabelText('签名密码'), 'DoNotPersistPass123!')
+    await saveDrafts(user)
+
+    const draftKey = 'qms.draft.v1:standalone:objects:ChangeControl:cc-1:v2:edit'
+    expect(JSON.parse(localStorage.getItem(draftKey) ?? 'null')).toEqual({ value: {
+      reason: '签署前保存的原因', patchText: '{"reviewed":true}',
+    } })
+    expect(JSON.parse(localStorage.getItem('qms.draft.v1:standalone:objects:ChangeControl:cc-1:link') ?? 'null')).toEqual({ value: {
+      linkType: 'TrainingRecord', linkRecordId: 'tr-1',
+    } })
+    expect(Object.values(localStorage).join('')).not.toContain('DoNotPersistPass123!')
+    expect(Object.values(localStorage).join('')).not.toContain('password')
+    await user.click(screen.getByRole('button', { name: '关闭抽屉' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('有未保存的修改')
+    await user.click(screen.getByRole('button', { name: '放弃修改并关闭' }))
+    await user.click(screen.getByRole('button', { name: 'Retort cycle change' }))
+    await user.click(await screen.findByRole('button', { name: '签署并流转到已批准' }))
+    expect(screen.getByLabelText('签名密码')).toHaveValue('')
+    view.unmount()
+
+    renderSection(api, { objectType: 'ChangeControl' })
+    await user.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
+    expect(await screen.findByLabelText('变更原因')).toHaveValue('签署前保存的原因')
+    expect(screen.getByLabelText('附加字段 JSON')).toHaveValue('{"reviewed":true}')
+    expect(screen.getByLabelText('关联对象类型')).toHaveValue('TrainingRecord')
+    await waitFor(() => expect(screen.getByLabelText('关联记录')).toHaveValue('tr-1'))
+    expect(screen.queryByLabelText('签名密码')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '签署并流转到已批准' }))
+    expect(screen.getByLabelText('签名密码')).toHaveValue('')
+    expect(api.esignRecord).not.toHaveBeenCalled()
+    expect(api.transitionRecord).not.toHaveBeenCalled()
+    expect(api.reviseRecord).not.toHaveBeenCalled()
+  })
+
   it('按契约展示对象类型，来源系统主账不允许人工新建', async () => {
     const api = fakeApi()
     renderSection(api)
@@ -129,12 +653,15 @@ describe('对象工作台', () => {
     const types = await screen.findByRole('navigation', { name: '对象类型' })
     expect(await within(types).findByRole('button', { name: '变更控制' })).toBeInTheDocument()
 
+    await userEvent.click(await screen.findByRole('button', { name: '新增记录' }))
     expect(await screen.findByLabelText('标题')).toBeInTheDocument()
     expect(screen.getByLabelText('变更类型')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '关闭抽屉' }))
 
     await userEvent.click(within(types).getByRole('button', { name: '培训记录' }))
 
     expect(await screen.findByText(/来源系统主账：只能由来源系统写入/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '新增记录' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '创建记录' })).not.toBeInTheDocument()
   })
 
@@ -142,6 +669,7 @@ describe('对象工作台', () => {
     const api = fakeApi()
     renderSection(api)
 
+    await userEvent.click(await screen.findByRole('button', { name: '新增记录' }))
     await userEvent.type(await screen.findByLabelText('标题'), 'Retort cycle change')
     await userEvent.type(screen.getByLabelText('变更类型'), 'PROCESS')
     await userEvent.click(screen.getByRole('button', { name: '创建记录' }))
@@ -162,6 +690,7 @@ describe('对象工作台', () => {
     })
     renderSection(api)
 
+    await userEvent.click(await screen.findByRole('button', { name: '新增记录' }))
     await userEvent.type(await screen.findByLabelText('标题'), 'Retort cycle change')
     await userEvent.type(screen.getByLabelText('变更类型'), 'PROCESS')
     expect(screen.queryByLabelText('状态')).not.toBeInTheDocument()
@@ -179,6 +708,7 @@ describe('对象工作台', () => {
     const api = fakeApi()
     renderSection(api)
 
+    await userEvent.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
     await userEvent.click(await screen.findByRole('button', { name: '签署并流转到已批准' }))
     await userEvent.type(screen.getByLabelText('签名密码'), 'QaPass123!')
     await userEvent.click(screen.getByRole('button', { name: '确认签署' }))
@@ -202,6 +732,7 @@ describe('对象工作台', () => {
     })
     renderSection(api)
 
+    await userEvent.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
     await userEvent.type(await screen.findByLabelText('变更原因'), 'ready for review')
     await userEvent.click(screen.getByRole('button', { name: '流转到评审中' }))
 
@@ -219,6 +750,7 @@ describe('对象工作台', () => {
   it('绑定类型仍保留完整关联类型并原样提交 linked_refs 与版本', async () => {
     const api = fakeApi()
     renderSection(api, { objectType: 'ChangeControl' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
     const relatedTypes = await screen.findByLabelText('关联对象类型')
     expect(within(relatedTypes).getByRole('option', { name: '培训记录' })).toHaveValue('TrainingRecord')
     expect(within(relatedTypes).getByRole('option', { name: '变更控制' })).toHaveValue('ChangeControl')
@@ -250,6 +782,7 @@ describe('对象工作台', () => {
     })
     renderSection(api)
 
+    await userEvent.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
     await userEvent.click(await screen.findByRole('button', { name: '签署并流转到已批准' }))
     await userEvent.type(screen.getByLabelText('签名密码'), 'QaPass123!')
     await userEvent.click(screen.getByRole('button', { name: '确认签署' }))
@@ -269,6 +802,7 @@ describe('对象工作台', () => {
     })
     renderSection(api)
 
+    await userEvent.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
     await userEvent.click(await screen.findByRole('button', { name: '签署并流转到已批准' }))
     await userEvent.type(screen.getByLabelText('签名密码'), 'QaPass123!')
     await userEvent.click(screen.getByRole('button', { name: '确认签署' }))
@@ -296,6 +830,7 @@ describe('对象工作台', () => {
     })
     renderSection(api)
 
+    await userEvent.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
     const history = await screen.findByRole('list', { name: '修订历史' })
     expect(within(history).getAllByRole('listitem')).toHaveLength(2)
     expect(within(history).getByText('ready for review')).toBeInTheDocument()
@@ -308,7 +843,8 @@ describe('对象工作台', () => {
     const api = fakeApi()
     renderSection(api, { objectType: 'TrainingRecord' })
 
-    expect(await screen.findByRole('heading', { name: 'EMP-100' })).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'EMP-100' }))
+    expect(await screen.findByRole('dialog', { name: 'EMP-100' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '培训记录' })).toBeInTheDocument()
     expect(screen.queryByRole('navigation', { name: '对象类型' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '创建记录' })).not.toBeInTheDocument()
@@ -341,7 +877,8 @@ describe('对象工作台', () => {
     expect(screen.queryByText(/当前服务未提供/)).not.toBeInTheDocument()
     expect(api.listRecords).not.toHaveBeenCalled()
     await act(async () => resolveContracts([changeContract, trainingContract]))
-    expect(await screen.findByRole('heading', { name: 'EMP-100' })).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'EMP-100' }))
+    expect(await screen.findByRole('dialog', { name: 'EMP-100' })).toBeInTheDocument()
     expect(api.listRecords).not.toHaveBeenCalledWith('ChangeControl')
   })
 
@@ -357,7 +894,8 @@ describe('对象工作台', () => {
     expect(screen.queryByText(/当前服务未提供/)).not.toBeInTheDocument()
     expect(api.listRecords).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: '重试' }))
-    expect(await screen.findByRole('heading', { name: 'EMP-100' })).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'EMP-100' }))
+    expect(await screen.findByRole('dialog', { name: 'EMP-100' })).toBeInTheDocument()
   })
 
   it('无契约的通用视图展示不可用状态', async () => {
@@ -380,9 +918,13 @@ describe('对象工作台', () => {
     expect(screen.queryByText('暂无记录')).not.toBeInTheDocument()
     expect(api.getRecord).not.toHaveBeenCalled()
     await act(async () => resolveRecords([changeRecord]))
+    const recordButton = await screen.findByRole('button', { name: 'Retort cycle change' })
+    expect(screen.queryByText('正在加载记录详情…')).not.toBeInTheDocument()
+    expect(api.getRecord).not.toHaveBeenCalled()
+    await userEvent.click(recordButton)
     expect(await screen.findByText('正在加载记录详情…')).toBeInTheDocument()
     await act(async () => resolveDetail(changeRecord))
-    expect(await screen.findByRole('heading', { name: 'Retort cycle change' })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'Retort cycle change' })).toBeInTheDocument()
     expect(api.getRecord).toHaveBeenCalledWith('ChangeControl', 'cc-1')
   })
 
@@ -391,6 +933,9 @@ describe('对象工作台', () => {
     const api = fakeApi(request === 'list' ? { listRecords: fail } : { getRecord: fail })
     renderSection(api, { objectType: 'ChangeControl' })
 
+    if (request === 'detail') {
+      await userEvent.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
+    }
     expect(await screen.findByRole('alert')).toHaveTextContent(
       request === 'list' ? '记录列表加载失败' : '记录详情加载失败',
     )
@@ -401,7 +946,8 @@ describe('对象工作台', () => {
   it('记录列表为空时不查询详情', async () => {
     const api = fakeApi({ listRecords: vi.fn(async () => []) })
     renderSection(api, { objectType: 'ChangeControl' })
-    expect(await screen.findByText('暂无记录')).toBeInTheDocument()
+    const list = await screen.findByRole('navigation', { name: '变更控制列表' })
+    expect(await within(list).findByText('暂无记录')).toBeInTheDocument()
     expect(api.getRecord).not.toHaveBeenCalled()
   })
 
@@ -434,6 +980,7 @@ describe('对象工作台', () => {
       listContracts: vi.fn(async () => [{ ...changeContract, description: 'Registered only; no workflow is implemented.' }]),
     })
     renderSection(api, { objectType: 'ChangeControl' })
+    await userEvent.click(await screen.findByRole('button', { name: '新增记录' }))
     await userEvent.type(await screen.findByLabelText('标题'), '原始标题 / title')
     await userEvent.type(screen.getByLabelText('变更类型'), 'PROCESS')
     expect(screen.queryByText(/Registered only/)).not.toBeInTheDocument()
@@ -443,18 +990,21 @@ describe('对象工作台', () => {
     expect(screen.getByLabelText('Title')).toHaveValue('原始标题 / title')
     expect(screen.getByLabelText('Change type')).toHaveValue('PROCESS')
     expect(screen.getByText(objectsMessages.en['objects.description.ChangeControl'])).toBeInTheDocument()
-    expect(screen.getByText('Status Under review · Version 2')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Create record' }))
     await waitFor(() => expect(api.createRecord).toHaveBeenCalledWith({
       objectType: 'ChangeControl',
       payload: { title: '原始标题 / title', change_type: 'PROCESS' },
     }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await userEvent.click(screen.getByRole('button', { name: 'Retort cycle change' }))
+    expect(await screen.findByText('Status Under review · Version 2')).toBeInTheDocument()
   })
 
   it('英文签署界面保留状态、签署含义、JSON 和原因的原始请求值', async () => {
     const api = fakeApi()
     const user = userEvent.setup()
     const { container } = renderSection(api, { objectType: 'ChangeControl' })
+    await user.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
     await user.click(await screen.findByRole('button', { name: '签署并流转到已批准' }))
     expect(screen.getByText('以“批准”签署并流转到已批准')).toBeInTheDocument()
     await user.type(screen.getByLabelText('变更原因'), '批准原因 / user reason')
@@ -482,6 +1032,7 @@ describe('对象工作台', () => {
     const api = fakeApi({ getRecord: vi.fn(async () => ({ ...changeRecord, status: 'DRAFT' })) })
     const user = userEvent.setup()
     renderSection(api, { objectType: 'ChangeControl' })
+    await user.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
     await user.click(await screen.findByLabelText('附加字段 JSON'))
     await user.paste(patch)
     await user.click(screen.getByRole('button', { name: '流转到评审中' }))
@@ -497,7 +1048,10 @@ describe('对象工作台', () => {
       throw new ApiError(403, { code: 'FORBIDDEN', message: 'Forbidden', request_id: 'req-2' })
     }) })
     renderSection(api, { objectType: 'ChangeControl' })
-    await userEvent.click(await screen.findByRole('button', { name: '创建记录' }))
+    await userEvent.click(await screen.findByRole('button', { name: '新增记录' }))
+    await userEvent.type(screen.getByLabelText('标题'), 'Forbidden change')
+    await userEvent.type(screen.getByLabelText('变更类型'), 'PROCESS')
+    await userEvent.click(screen.getByRole('button', { name: '创建记录' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('没有执行此操作的权限')
     await act(async () => { await i18n.changeLanguage('en') })
     expect(screen.getByRole('alert')).toHaveTextContent('You do not have permission to perform this action')
@@ -511,9 +1065,12 @@ describe('对象工作台', () => {
       getRecord: vi.fn(async () => ({ ...changeRecord, objectType: 'FutureContract', status: 'FUTURE_STATUS' })),
     })
     renderSection(api, { objectType: 'FutureContract' })
+    await userEvent.click(await screen.findByRole('button', { name: '新增记录' }))
     expect(await screen.findByLabelText('custom_field')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'FutureContract' })).toBeInTheDocument()
     expect(screen.getByText(objectsMessages['zh-CN']['objects.description.default'])).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '关闭抽屉' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Retort cycle change' }))
     expect(await screen.findByText('状态 FUTURE_STATUS · 版本 2')).toBeInTheDocument()
     await act(async () => { await i18n.changeLanguage('en') })
     expect(screen.getByText('Status FUTURE_STATUS · Version 2')).toBeInTheDocument()

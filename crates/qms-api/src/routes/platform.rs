@@ -47,10 +47,11 @@ pub async fn health(State(state): State<AppState>) -> Response {
 /// `POST /api/v1/auth/login`
 pub async fn login_handler(State(state): State<AppState>, body: Bytes) -> ApiResult<Response> {
     let payload = parse_body(&body)?;
+    let company_name = req_str(&payload, "company_name")?;
     let email = req_str(&payload, "email")?;
     let password = req_str(&payload, "password")?;
 
-    let outcome = login(&state, email.trim(), &password).await?;
+    let outcome = login(&state, &company_name, &email, &password).await?;
 
     Ok((
         StatusCode::OK,

@@ -1,15 +1,15 @@
 //! Authentication and server-side identity resolution.
 //!
-//! Final plan section 5: a human login returns an opaque session token. Agent
-//! and source-system tokens come from the environment and map to fixed
-//! server-side actors. The tenant and the actor are **never** read from
-//! caller-controlled headers.
+//! Human login is qualified by enterprise name and returns an opaque session
+//! token. Stored machine token hashes resolve tenant-bound Agent/System actors;
+//! fixed environment tokens are restricted to demo mode. The tenant and actor
+//! are **never** read from caller-controlled headers.
 
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
 use chrono::{DateTime, Duration, Utc};
 use serde_json::json;
-use sqlx::{PgPool, Row};
+use sqlx::{postgres::PgRow, Row};
 use uuid::Uuid;
 
 use crate::db::{append_audit, begin_tenant, AuditParams};
@@ -95,18 +95,59 @@ pub(crate) fn build_actor(
     })
 }
 
+/// Checks current actor and tenant state on every credential resolution.
+fn validate_identity(state: &AppState, row: &PgRow) -> ApiResult<()> {
+    if row.get::<String, _>("tenant_status") != "ACTIVE" {
+        return Err(ApiError::unauthorized(
+            "TENANT_INACTIVE",
+            "the tenant is not active",
+        ));
+    }
+    if !row.get::<bool, _>("active") {
+        return Err(ApiError::unauthorized(
+            "ACTOR_INACTIVE",
+            "the actor is not active",
+        ));
+    }
+    let config = state.config();
+    if row.get::<bool, _>("is_demo") && (config.is_production() || !config.allow_seeded_demo) {
+        return Err(ApiError::unauthorized(
+            "DEMO_CREDENTIAL_REJECTED",
+            "seeded demo credentials are rejected in production mode",
+        ));
+    }
+    Ok(())
+}
+
+fn invalid_credentials() -> ApiError {
+    ApiError::unauthorized(
+        "INVALID_CREDENTIALS",
+        "the company, email or password is not correct",
+    )
+}
+
 /// Loads a fixed server-side actor inside its own tenant context.
 async fn load_fixed_actor(
-    pool: &PgPool,
+    state: &AppState,
     actor_id: Uuid,
     tenant_id: Uuid,
     expected_kind: IdentityKind,
 ) -> ApiResult<(Actor, Vec<String>)> {
-    let mut tx = begin_tenant(pool, tenant_id).await?;
+    let mut tx = begin_tenant(state.pool(), tenant_id)
+        .await
+        .map_err(|error| {
+            if error.code == "TENANT_INACTIVE" {
+                ApiError::unauthorized("TENANT_INACTIVE", "the tenant is not active")
+            } else {
+                error
+            }
+        })?;
     let row = sqlx::query(
-        "SELECT id, tenant_id, kind, display_name, max_gate, roles, allowed_source_systems,
-                site_scope, active
-           FROM actors WHERE id = $1 AND tenant_id = $2",
+        "SELECT a.id, a.tenant_id, a.kind, a.display_name, a.max_gate, a.roles,
+                a.allowed_source_systems, a.site_scope, a.active,
+                (a.is_demo OR t.is_demo) AS is_demo, t.status AS tenant_status
+           FROM actors a JOIN tenants t ON t.id = a.tenant_id
+          WHERE a.id = $1 AND a.tenant_id = $2",
     )
     .bind(actor_id)
     .bind(tenant_id)
@@ -114,13 +155,7 @@ async fn load_fixed_actor(
     .await?
     .ok_or_else(|| ApiError::unauthorized("UNAUTHENTICATED", "the fixed actor does not exist"))?;
 
-    let active: bool = row.get("active");
-    if !active {
-        return Err(ApiError::unauthorized(
-            "ACTOR_INACTIVE",
-            "the actor is not active",
-        ));
-    }
+    validate_identity(state, &row)?;
     let kind: String = row.get("kind");
     if identity_kind(&kind)? != expected_kind {
         return Err(ApiError::unauthorized(
@@ -147,20 +182,30 @@ async fn load_fixed_actor(
 pub async fn resolve_token(state: &AppState, token: &str) -> ApiResult<AuthContext> {
     let config = state.config();
 
+    // Fixed tokens are demo credentials even if their actor mapping is missing.
+    // Reject them before any stored machine/session hash can be considered.
+    if (config.is_production() || !config.allow_seeded_demo)
+        && [
+            config.agent_token.as_deref(),
+            config.source_token.as_deref(),
+            config.source_b_token.as_deref(),
+        ]
+        .contains(&Some(token))
+    {
+        return Err(ApiError::unauthorized(
+            "DEMO_CREDENTIAL_REJECTED",
+            "seeded demo tokens are rejected in production mode",
+        ));
+    }
+
     if let (Some(agent_token), Some(actor_id), Some(tenant_id)) = (
         config.agent_token.as_deref(),
         config.agent_actor_id,
         config.agent_tenant_id,
     ) {
         if agent_token == token {
-            if !config.allow_seeded_demo {
-                return Err(ApiError::unauthorized(
-                    "DEMO_CREDENTIAL_REJECTED",
-                    "seeded demo tokens are rejected in production mode",
-                ));
-            }
             let (actor, site_scope) =
-                load_fixed_actor(state.pool(), actor_id, tenant_id, IdentityKind::Agent).await?;
+                load_fixed_actor(state, actor_id, tenant_id, IdentityKind::Agent).await?;
             return Ok(AuthContext {
                 actor,
                 tenant_id,
@@ -177,14 +222,8 @@ pub async fn resolve_token(state: &AppState, token: &str) -> ApiResult<AuthConte
         config.source_tenant_id,
     ) {
         if source_token == token {
-            if !config.allow_seeded_demo {
-                return Err(ApiError::unauthorized(
-                    "DEMO_CREDENTIAL_REJECTED",
-                    "seeded demo tokens are rejected in production mode",
-                ));
-            }
             let (actor, site_scope) =
-                load_fixed_actor(state.pool(), actor_id, tenant_id, IdentityKind::System).await?;
+                load_fixed_actor(state, actor_id, tenant_id, IdentityKind::System).await?;
             return Ok(AuthContext {
                 actor,
                 tenant_id,
@@ -201,14 +240,8 @@ pub async fn resolve_token(state: &AppState, token: &str) -> ApiResult<AuthConte
         config.source_b_tenant_id,
     ) {
         if source_b_token == token {
-            if !config.allow_seeded_demo {
-                return Err(ApiError::unauthorized(
-                    "DEMO_CREDENTIAL_REJECTED",
-                    "seeded demo tokens are rejected in production mode",
-                ));
-            }
             let (actor, site_scope) =
-                load_fixed_actor(state.pool(), actor_id, tenant_id, IdentityKind::System).await?;
+                load_fixed_actor(state, actor_id, tenant_id, IdentityKind::System).await?;
             return Ok(AuthContext {
                 actor,
                 tenant_id,
@@ -219,8 +252,34 @@ pub async fn resolve_token(state: &AppState, token: &str) -> ApiResult<AuthConte
         }
     }
 
-    // Otherwise the token must be an opaque human session token.
+    // Hash once; raw machine/session tokens never enter a database query.
     let token_hash = hash_token(token);
+    if let Some(row) = sqlx::query("SELECT * FROM qms_machine_resolve($1)")
+        .bind(&token_hash)
+        .fetch_optional(state.pool())
+        .await?
+    {
+        validate_identity(state, &row)?;
+        let tenant_id: Uuid = row.get("tenant_id");
+        let actor = build_actor(
+            row.get("actor_id"),
+            tenant_id,
+            &row.get::<String, _>("kind"),
+            row.get("display_name"),
+            &row.get::<String, _>("max_gate"),
+            row.get("roles"),
+            row.get("allowed_source_systems"),
+        )?;
+        return Ok(AuthContext {
+            actor,
+            tenant_id,
+            session_id: None,
+            via: "MACHINE_TOKEN",
+            site_scope: row.get("site_scope"),
+        });
+    }
+
+    // Otherwise the token must be an opaque human session token.
     let row = sqlx::query("SELECT * FROM qms_session_resolve($1)")
         .bind(&token_hash)
         .fetch_optional(state.pool())
@@ -236,20 +295,7 @@ pub async fn resolve_token(state: &AppState, token: &str) -> ApiResult<AuthConte
             "the session has expired",
         ));
     }
-    let active: bool = row.get("active");
-    if !active {
-        return Err(ApiError::unauthorized(
-            "ACTOR_INACTIVE",
-            "the actor is not active",
-        ));
-    }
-    let is_demo: bool = row.get("is_demo");
-    if is_demo && !config.allow_seeded_demo {
-        return Err(ApiError::unauthorized(
-            "DEMO_CREDENTIAL_REJECTED",
-            "seeded demo credentials are rejected in production mode",
-        ));
-    }
+    validate_identity(state, &row)?;
 
     let tenant_id: Uuid = row.get("tenant_id");
     let actor = build_actor(
@@ -279,43 +325,31 @@ pub struct LoginOutcome {
     pub session_id: Uuid,
 }
 
-/// Authenticates a human by email and password and issues an opaque session.
-pub async fn login(state: &AppState, email: &str, password: &str) -> ApiResult<LoginOutcome> {
-    let config = state.config();
-    let row = sqlx::query("SELECT * FROM qms_login_lookup($1)")
+/// Authenticates a human by enterprise name, email and password.
+pub async fn login(
+    state: &AppState,
+    company_name: &str,
+    email: &str,
+    password: &str,
+) -> ApiResult<LoginOutcome> {
+    let company_name = company_name.trim();
+    let email = email.trim();
+    if company_name.is_empty() || email.is_empty() || password.is_empty() {
+        return Err(invalid_credentials());
+    }
+    let row = sqlx::query("SELECT * FROM qms_login_lookup($1, $2)")
+        .bind(company_name)
         .bind(email)
         .fetch_optional(state.pool())
         .await?
-        .ok_or_else(|| {
-            ApiError::unauthorized(
-                "INVALID_CREDENTIALS",
-                "the email or password is not correct",
-            )
-        })?;
+        .ok_or_else(invalid_credentials)?;
 
-    let is_demo: bool = row.get("is_demo");
-    if is_demo && !config.allow_seeded_demo {
-        return Err(ApiError::unauthorized(
-            "DEMO_CREDENTIAL_REJECTED",
-            "seeded demo credentials are rejected in production mode",
-        ));
-    }
-
+    // Verify before disclosing demo/inactive state. Never try another tenant.
     let password_hash: String = row.get("password_hash");
     if !verify_password(&password_hash, password) {
-        return Err(ApiError::unauthorized(
-            "INVALID_CREDENTIALS",
-            "the email or password is not correct",
-        ));
+        return Err(invalid_credentials());
     }
-
-    let active: bool = row.get("active");
-    if !active {
-        return Err(ApiError::forbidden(
-            "ACTOR_INACTIVE",
-            "the actor is not active",
-        ));
-    }
+    validate_identity(state, &row)?;
 
     let tenant_id: Uuid = row.get("tenant_id");
     let actor = build_actor(
@@ -330,7 +364,7 @@ pub async fn login(state: &AppState, email: &str, password: &str) -> ApiResult<L
 
     let token = generate_session_token();
     let token_hash = hash_token(&token);
-    let expires_at = Utc::now() + Duration::seconds(config.session_ttl_seconds);
+    let expires_at = Utc::now() + Duration::seconds(state.config().session_ttl_seconds);
     let session_id = Uuid::new_v4();
 
     let mut tx = begin_tenant(state.pool(), tenant_id).await?;

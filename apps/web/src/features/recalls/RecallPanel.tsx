@@ -1,11 +1,14 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { DraftActions } from '@/shared/components/DraftActions'
+import { useDraftState } from '@/shared/lib/useDraftState'
 import { formatDateTime, formatNumber, useTranslation } from '@/shared/i18n'
 import { calculateAllocationBalance, recallCategories, RecallValidationError, type AllocationBalance } from './recall'
 import type { LotAllocation, RecallCase, RecallCategory, RecallQuantitiesInput } from '@/shared/types'
 
 export interface RecallPanelProps {
   recall: RecallCase
-  onSubmitQuantities: (input: RecallQuantitiesInput) => void
+  onSubmitQuantities: (input: RecallQuantitiesInput) => void | Promise<void>
+  busy?: boolean
   asOf?: string | undefined
 }
 
@@ -23,14 +26,23 @@ function parseQuantity(raw: string): number {
   return raw.trim() === '' ? Number.NaN : Number(raw)
 }
 
-export function RecallPanel({ recall, onSubmitQuantities, asOf }: RecallPanelProps) {
+const initialValues = {
+  affected: '', unit: 'kg', rows: [emptyRow()] as RowDraft[], reason: '', namedOwner: '',
+}
+
+export function RecallPanel({ recall, onSubmitQuantities, asOf, busy = false }: RecallPanelProps) {
   const { t } = useTranslation()
-  const [affected, setAffected] = useState('')
-  const [unit, setUnit] = useState('kg')
-  const [rows, setRows] = useState<RowDraft[]>([emptyRow()])
-  const [reason, setReason] = useState('')
-  const [namedOwner, setNamedOwner] = useState('')
+  const formRef = useRef<HTMLElement>(null)
+  const [values, setValues, draft] = useDraftState(`recalls:quantities:${recall.id}:v1`, initialValues)
+  const { affected, unit, rows, reason, namedOwner } = values
+  const update = <K extends keyof typeof values>(key: K, value: typeof values[K]) =>
+    setValues((current) => ({ ...current, [key]: value }))
+  const setRows = (change: (current: RowDraft[]) => RowDraft[]) =>
+    setValues((current) => ({ ...current, rows: change(current.rows) }))
   const [error, setError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const pending = useRef(false)
+  const disabled = busy || submitting
 
   const allocations: LotAllocation[] = rows.map((row) => ({
     lotRef: row.lotRef.trim(),
@@ -47,7 +59,8 @@ export function RecallPanel({ recall, onSubmitQuantities, asOf }: RecallPanelPro
     balanceError = cause instanceof RecallValidationError ? cause.key : 'recalls.validation.balance'
   }
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
+    if (busy || pending.current) return
     if (balanceError !== null || balance === null) {
       setError(balanceError ?? 'recalls.validation.balance')
       return
@@ -58,37 +71,49 @@ export function RecallPanel({ recall, onSubmitQuantities, asOf }: RecallPanelPro
     }
 
     setError(null)
-    onSubmitQuantities({
-      recallId: recall.id,
-      asOf: asOf ?? new Date().toISOString(),
-      affectedQuantity: parseQuantity(affected),
-      unit,
-      allocations,
-      explanations: balance.balanced
-        ? []
-        : [
-            {
-              difference: balance.difference,
-              reason: reason.trim(),
-              namedOwner: namedOwner.trim(),
-            },
-          ],
-    })
+    pending.current = true
+    setSubmitting(true)
+    try {
+      await onSubmitQuantities({
+        recallId: recall.id,
+        asOf: asOf ?? new Date().toISOString(),
+        affectedQuantity: parseQuantity(affected),
+        unit,
+        allocations,
+        explanations: balance.balanced
+          ? []
+          : [
+              {
+                difference: balance.difference,
+                reason: reason.trim(),
+                namedOwner: namedOwner.trim(),
+              },
+            ],
+      })
+      draft.clear()
+      formRef.current?.dispatchEvent(new CustomEvent('qms-form-submitted', { bubbles: true }))
+    } catch {
+      // The section renders the server error; retain the draft for retry.
+    } finally {
+      pending.current = false
+      setSubmitting(false)
+    }
   }
 
   return (
-    <section className="recall-panel">
+    <section ref={formRef} className="recall-panel" data-draft-form>
       <h2>
         {t(`recalls.level.${recall.recallLevel}`, { defaultValue: recall.recallLevel })} · {recall.scope}
       </h2>
       <p>{t('recalls.startedAtValue', { value: formatDateTime(recall.startedAt) })}</p>
 
+      <fieldset disabled={disabled}>
       <label htmlFor="recall-affected">{t('recalls.affected')}</label>
       <input
         id="recall-affected"
         type="number"
         value={affected}
-        onChange={(event) => setAffected(event.target.value)}
+        onChange={(event) => update('affected', event.target.value)}
       />
 
       <label htmlFor="recall-unit">{t('recalls.unit')}</label>
@@ -96,7 +121,7 @@ export function RecallPanel({ recall, onSubmitQuantities, asOf }: RecallPanelPro
         id="recall-unit"
         type="text"
         value={unit}
-        onChange={(event) => setUnit(event.target.value)}
+        onChange={(event) => update('unit', event.target.value)}
       />
 
       <table className="recall-allocations">
@@ -165,6 +190,7 @@ export function RecallPanel({ recall, onSubmitQuantities, asOf }: RecallPanelPro
                 <td>
                   <button
                     type="button"
+                    data-draft-change
                     aria-label={t('recalls.removeRow', { position: formatNumber(position) })}
                     disabled={rows.length === 1}
                     onClick={() => setRows((current) => current.filter((_, itemIndex) => itemIndex !== index))}
@@ -178,7 +204,7 @@ export function RecallPanel({ recall, onSubmitQuantities, asOf }: RecallPanelPro
         </tbody>
       </table>
 
-      <button type="button" onClick={() => setRows((current) => [...current, emptyRow()])}>
+      <button type="button" data-draft-change onClick={() => setRows((current) => [...current, emptyRow()])}>
         {t('recalls.addLot')}
       </button>
 
@@ -198,7 +224,7 @@ export function RecallPanel({ recall, onSubmitQuantities, asOf }: RecallPanelPro
         id="recall-reason"
         type="text"
         value={reason}
-        onChange={(event) => setReason(event.target.value)}
+        onChange={(event) => update('reason', event.target.value)}
       />
 
       <label htmlFor="recall-owner">{t('recalls.namedOwner')}</label>
@@ -206,14 +232,16 @@ export function RecallPanel({ recall, onSubmitQuantities, asOf }: RecallPanelPro
         id="recall-owner"
         type="text"
         value={namedOwner}
-        onChange={(event) => setNamedOwner(event.target.value)}
+        onChange={(event) => update('namedOwner', event.target.value)}
       />
 
       {error !== null && <p role="alert">{t(error)}</p>}
 
-      <button type="button" onClick={handleSubmit}>
+      <button type="button" disabled={disabled} onClick={handleSubmit}>
         {t('recalls.submitQuantities')}
       </button>
+      </fieldset>
+      <DraftActions draft={draft} busy={disabled} />
     </section>
   )
 }

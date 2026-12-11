@@ -25,9 +25,68 @@ pub fn current_site_scope() -> Option<Vec<String>> {
     ALLOWED_SITES.try_with(|sites| sites.clone()).ok()
 }
 
+pub async fn validate_runtime_role(pool: &PgPool) -> ApiResult<()> {
+    let unsafe_role: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM pg_roles r
+             WHERE (pg_has_role(current_user, r.oid, 'MEMBER')
+                    OR pg_has_role(session_user, r.oid, 'MEMBER'))
+               AND (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolreplication)
+         ) OR EXISTS (
+            SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+               AND (pg_has_role(current_user, c.relowner, 'MEMBER')
+                    OR pg_has_role(session_user, c.relowner, 'MEMBER'))
+         )",
+    )
+    .fetch_one(pool)
+    .await?;
+    if unsafe_role {
+        return Err(ApiError::new(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "UNSAFE_DATABASE_ROLE",
+            "runtime database role must not own tables or be able to bypass RLS",
+        ));
+    }
+    let unsafe_schema: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+               AND c.relname NOT IN ('_sqlx_migrations', 'object_contracts')
+               AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity
+                    OR NOT EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid))
+         ) OR has_table_privilege(current_user, 'public.tenants', 'INSERT,UPDATE,DELETE,TRUNCATE')
+           OR has_table_privilege(current_user, 'public.object_contracts', 'INSERT,UPDATE,DELETE,TRUNCATE')",
+    )
+    .fetch_one(pool)
+    .await?;
+    if unsafe_schema {
+        return Err(ApiError::new(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "UNSAFE_DATABASE_SCHEMA",
+            "runtime database schema must enforce RLS and protect platform metadata",
+        ));
+    }
+    Ok(())
+}
+
 /// Opens a transaction and pins the RLS tenant and site context. Both come from
 /// the authenticated server-side context only.
 pub async fn begin_tenant(pool: &PgPool, tenant_id: Uuid) -> ApiResult<Tx> {
+    let mut tx = begin_tenant_context(pool, tenant_id).await?;
+    let active: bool = sqlx::query_scalar("SELECT qms_tenant_is_active()")
+        .fetch_one(&mut *tx)
+        .await?;
+    if !active {
+        return Err(ApiError::forbidden(
+            "TENANT_INACTIVE",
+            "the enterprise is not active",
+        ));
+    }
+    Ok(tx)
+}
+
+pub(crate) async fn begin_tenant_context(pool: &PgPool, tenant_id: Uuid) -> ApiResult<Tx> {
     let mut tx = pool.begin().await?;
     sqlx::query("SELECT set_config('app.tenant_id', $1, true)")
         .bind(tenant_id.to_string())

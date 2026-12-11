@@ -971,6 +971,60 @@ a:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visib
   .object-record-status { overflow-wrap: anywhere; }
 }
 
+.record-list-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 1.25rem 0 0.75rem; }
+.record-list-toolbar h2, .record-list-toolbar h3 { margin: 0; }
+.record-list-tools { display: flex; align-items: center; gap: 0.75rem; }
+.record-list-count, .record-row-meta { color: var(--muted); font-size: 0.8125rem; }
+.record-list-empty { display: grid; place-items: center; min-height: 180px; padding: 2rem; border: 1px solid var(--rule); border-radius: 8px; background: var(--surface); color: var(--muted); }
+.record-list-toolbar button, .record-list-toolbar a { min-height: 44px; white-space: nowrap; }
+.record-list-toolbar a { padding: 0.55rem 1.1rem; border-radius: 6px; color: white; background: var(--signal); text-decoration: none; }
+.object-records, .recall-list, .outbox-list, .event-list, .capa-list { display: flex; flex-direction: column; flex-wrap: nowrap; gap: 0; position: static; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.object-records:empty, .recall-list:empty, .outbox-list:empty, .event-list:empty, .capa-list:empty { display: none; }
+.object-records button, .recall-list button, .outbox-list button, .event-list button, .capa-list button { display: flex; align-items: center; gap: 1rem; width: 100%; max-width: 100%; min-height: 64px; margin: 0; padding: 1rem; text-align: left; border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; background: var(--surface); color: var(--ink); overflow-wrap: anywhere; }
+.object-records button:last-child, .recall-list button:last-child, .outbox-list button:last-child, .event-list button:last-child, .capa-list button:last-child { border-bottom: 0; }
+.record-row-title { flex: 1; font-weight: 600; min-width: 0; }
+.record-row-meta { flex-shrink: 0; }
+.workbench-page { display: block; }
+.record-drawer { position: fixed; inset: 0 0 0 auto; width: min(760px, 94vw); max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; padding: 0; border: 0; border-left: 1px solid var(--rule); background: var(--paper); color: var(--ink); box-shadow: -16px 0 64px #193e4826; overflow: hidden; }
+.record-drawer[open] { display: flex; flex-direction: column; animation: drawer-enter 160ms ease-out; }
+.record-drawer::backdrop { background: #193e4870; }
+.record-drawer-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.25rem 1.5rem; border-bottom: 1px solid var(--rule); background: var(--surface); flex-shrink: 0; }
+.record-drawer-header h2 { margin: 0; font-size: 1.25rem; overflow-wrap: anywhere; }
+.record-drawer-header .eyebrow { margin: 0 0 0.25rem; }
+.drawer-close { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; flex-shrink: 0; background: var(--surface); color: var(--ink); border-color: var(--rule); }
+.record-drawer-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 1.5rem; }
+.record-drawer-body > .object-create, .record-drawer-body > .object-record-detail, .record-drawer-body > .recall-create, .record-drawer-body > .recall-panel, .record-drawer-body > .capa-plan-form, .record-drawer-body > .capa-panel, .record-drawer-body > .containment-form, .record-drawer-body > .outbox-detail { padding: 0; margin: 0; border: 0; background: transparent; box-shadow: none; }
+.record-drawer-body > .object-record-detail > h3 { display: none; }
+.record-drawer label { display: block; margin: 1rem 0 0.35rem; color: var(--slate); font-family: var(--sans); font-size: 0.875rem; letter-spacing: 0; font-weight: 500; }
+.record-drawer input, .record-drawer select, .record-drawer textarea { width: 100%; max-width: 100%; min-height: 44px; padding: 0.65rem 0.75rem; color: var(--ink); border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); font: inherit; }
+.record-drawer textarea { min-height: 112px; resize: vertical; }
+.record-drawer fieldset { border: 0; min-width: 0; padding: 0; margin: 0; }
+.record-drawer pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.record-form-actions { display: flex; align-items: flex-start; flex-wrap: wrap; justify-content: space-between; gap: 1rem; margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--rule); }
+.draft-actions { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
+.record-form-actions .draft-actions { margin: 0; padding: 0; border: 0; flex: 1 1 250px; }
+.draft-actions-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.draft-actions p { margin: 0.5rem 0 0; color: var(--muted); font-size: 0.8125rem; }
+.record-drawer [role='alert'] { color: var(--blocked); overflow-wrap: anywhere; }
+.secondary-button, .text-button { color: var(--ink); background: var(--surface); border-color: var(--rule); }
+.text-button { background: transparent; border-color: transparent; }
+.draft-badge { padding: 0.15rem 0.5rem; color: var(--signal); background: var(--tint); border: 1px solid var(--rule); border-radius: 4px; font-size: 0.75rem; }
+.drawer-close-confirm { flex-shrink: 0; padding: 0.75rem 1.5rem; border-bottom: 1px solid var(--rule); background: var(--danger-tint); }
+.drawer-close-confirm p { margin: 0 0 0.5rem; font-size: 0.875rem; }
+.drawer-close-confirm button { margin: 0 0.5rem 0.5rem 0; }
+@keyframes drawer-enter { from { transform: translateX(24px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+@media (max-width: 767px) {
+  .record-drawer { width: 100vw; border-left: 0; }
+  .record-drawer-header { padding: 1rem; }
+  .record-drawer-body { padding: 1rem; }
+  .record-row-meta { max-width: 35%; white-space: normal; text-align: right; }
+  .record-list-toolbar { gap: 0.5rem; }
+  .record-list-tools { gap: 0.5rem; }
+  .record-form-actions > button { width: 100%; }
+  .record-drawer .recall-allocations { display: block; max-width: 100%; overflow-x: auto; }
+  .record-drawer .recall-allocations input { min-width: 90px; }
+  .record-drawer .recall-allocations select { min-width: 130px; }
+}
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
+  *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }

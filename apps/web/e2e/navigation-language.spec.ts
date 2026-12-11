@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { loginAs, openBusinessPage } from './support/ui'
+import { addRecord, closeRecordDrawer, loginAs, openBusinessPage } from './support/ui'
 
 // Deliberately independent of the application registry: missing, renamed or
 // misbound business links must fail acceptance rather than change the oracle.
@@ -43,10 +43,9 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
 
 async function expectWorkbenchReady(page: Page): Promise<void> {
   await expect(page.locator('.event-list')).toBeAttached()
-  // A fresh acceptance database may have no events; do not fabricate facts.
-  await expect(page.locator('.event-workbench').or(
-    page.getByText(/^(暂无质量事件|No quality events)$/),
-  )).toBeVisible()
+  await expect(page.locator('.event-list-section')).toBeVisible()
+  await expect(page.locator('.workbench-page dialog[open], .event-workbench, .containment-form')).toHaveCount(0)
+  await expect(page.locator('.capa-section dialog[open], .capa-plan-form')).toHaveCount(0)
   await expect(page.locator('.workbench-page').getByRole('alert')).toHaveCount(0)
 }
 
@@ -81,11 +80,12 @@ for (const language of ['zh-CN', 'en'] as const) {
           const section = page.locator('.objects-section')
           await expect(section.getByRole('heading', { level: 2 })).toHaveText(label)
           await expect(section.getByRole('navigation', {
-            name: language === 'en' ? `Record list: ${label}` : `${label}列表`, exact: true,
+            name: language === 'en' ? `Record list: ${label}` : `${label}列表`, exact: true, includeHidden: true,
           })).toBeAttached()
           await expect(section.getByText(/^(正在加载记录…|Loading records…|正在加载记录详情…|Loading record details…)$/)).toHaveCount(0)
           await expect(section.getByRole('alert')).toHaveCount(0)
           await expect(section.locator('.object-types')).toHaveCount(0)
+          await expect(section.locator('dialog[open], .object-create, .object-record-detail')).toHaveCount(0)
         } else if (destination.path === '/' || destination.path === '/events') {
           await expectWorkbenchReady(page)
           await expect(page.locator('.capa-section')).toBeVisible()
@@ -105,6 +105,9 @@ for (const language of ['zh-CN', 'en'] as const) {
             name: language === 'en' ? section.en : section.zh, exact: true,
           })).toBeVisible()
           await expect(page.locator('.event-list')).toHaveCount(0)
+          if (destination.path === '/recalls' || destination.path === '/system/outbox') {
+            await expect(page.locator(section.selector).locator('dialog, input, select, textarea')).toHaveCount(0)
+          }
         }
         await expectNoHorizontalOverflow(page)
       })
@@ -194,41 +197,50 @@ test('14 类对象均可直达：质量事件和召回记录也绑定到指定�
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(label)
     const section = page.locator('.objects-section')
     await expect(section.getByRole('heading', { level: 2 })).toHaveText(label)
-    await expect(section.getByRole('navigation', { name: `${label}列表`, exact: true })).toBeAttached()
+    await expect(section.getByRole('navigation', { name: `${label}列表`, exact: true, includeHidden: true })).toBeAttached()
     await expect(section.locator('.object-types')).toHaveCount(0)
   }
 })
 
-test('切换语言保留未提交对象输入，刷新后保留语言与直达路由', async ({ page }) => {
+test('切换语言保留未提交对象草稿，刷新回列表并保留语言与直达路由', async ({ page }) => {
   await loginAs(page)
   await openBusinessPage(page, '变更控制')
+  const section = page.locator('.objects-section')
   const title = '仅用于验证输入保留的未提交标题'
-  await page.getByLabel('标题', { exact: true }).fill(title)
-  await page.getByLabel('变更类型', { exact: true }).fill('PROCESS')
+  const drawer = await addRecord(section)
+  await drawer.getByLabel('标题', { exact: true }).fill(title)
+  await drawer.getByLabel('变更类型', { exact: true }).fill('PROCESS')
 
   const writes: string[] = []
   page.on('request', (request) => {
     if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) writes.push(request.url())
   })
-  await setLanguage(page, 'en')
-  await expect(page).toHaveURL(/#\/objects\/ChangeControl$/)
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Change control')
-  await expect(page.getByLabel('Title', { exact: true })).toHaveValue(title)
-  await expect(page.getByLabel('Change type', { exact: true })).toHaveValue('PROCESS')
-  await expect(page.getByRole('button', { name: 'Create record', exact: true })).toBeVisible()
+  await drawer.getByRole('button', { name: '保存草稿', exact: true }).click()
+  await expect(drawer.getByRole('status')).toContainText('草稿已保存到本机')
+  await closeRecordDrawer(drawer)
+  for (const language of ['en', 'zh-CN', 'en'] as const) {
+    await setLanguage(page, language)
+    await expect(page).toHaveURL(/#\/objects\/ChangeControl$/)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(language === 'en' ? 'Change control' : '变更控制')
+    const reopened = await addRecord(section)
+    await expect(reopened.getByLabel(language === 'en' ? 'Title' : '标题', { exact: true })).toHaveValue(title)
+    await expect(reopened.getByLabel(language === 'en' ? 'Change type' : '变更类型', { exact: true })).toHaveValue('PROCESS')
+    await expect(reopened.getByRole('button', { name: language === 'en' ? 'Create record' : '创建记录', exact: true })).toBeVisible()
+    await closeRecordDrawer(reopened)
+  }
   await expect(page).toHaveTitle('OMNI-QMS Quality Workbench')
-
-  await setLanguage(page, 'zh-CN')
-  await expect(page.getByLabel('标题', { exact: true })).toHaveValue(title)
-  await expect(page.getByLabel('变更类型', { exact: true })).toHaveValue('PROCESS')
-  await setLanguage(page, 'en')
   await page.reload()
   await expect(page.locator('html')).toHaveAttribute('lang', 'en')
   await expect(page.getByRole('combobox', { name: 'Language', exact: true })).toHaveValue('en')
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Change control')
   await expect(page).toHaveURL(/#\/objects\/ChangeControl$/)
-  await expect(page.getByLabel('Title', { exact: true })).toBeVisible()
+  await expect(section.locator('dialog[open], .object-create')).toHaveCount(0)
+  await expect(section.getByText('Saved draft', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible()
+  const restored = await addRecord(section)
+  await expect(restored.getByLabel('Title', { exact: true })).toHaveValue(title)
+  await expect(restored.getByLabel('Change type', { exact: true })).toHaveValue('PROCESS')
+  await closeRecordDrawer(restored)
 
   await setLanguage(page, 'zh-CN')
   await page.reload()
@@ -399,31 +411,41 @@ test('折叠侧栏切换语言与展开不丢草稿，刷新保留侧栏偏好�
   await expect(page.getByRole('button', { name: '展开侧栏', exact: true })).toHaveAttribute('aria-expanded', 'false')
   await openBusinessPage(page, '变更控制')
   const title = '折叠侧栏验收专用未提交标题'
-  await page.getByLabel('标题', { exact: true }).fill(title)
-  await page.getByLabel('变更类型', { exact: true }).fill('PROCESS')
+  const section = page.locator('.objects-section')
+  const drawer = await addRecord(section)
+  await drawer.getByLabel('标题', { exact: true }).fill(title)
+  await drawer.getByLabel('变更类型', { exact: true }).fill('PROCESS')
+  await drawer.getByRole('button', { name: '保存草稿', exact: true }).click()
+  await closeRecordDrawer(drawer)
 
   for (const language of ['en', 'zh-CN', 'en'] as const) {
     await setLanguage(page, language)
-    const titleInput = page.getByLabel(language === 'en' ? 'Title' : '标题', { exact: true })
-    const typeInput = page.getByLabel(language === 'en' ? 'Change type' : '变更类型', { exact: true })
+    const titleInput = section.getByLabel(language === 'en' ? 'Title' : '标题', { exact: true })
+    const typeInput = section.getByLabel(language === 'en' ? 'Change type' : '变更类型', { exact: true })
     const expand = page.getByRole('button', { name: language === 'en' ? 'Expand sidebar' : '展开侧栏', exact: true })
     const collapse = page.getByRole('button', { name: language === 'en' ? 'Collapse sidebar' : '收起侧栏', exact: true })
     await expect(page).toHaveURL(/#\/objects\/ChangeControl$/)
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(language === 'en' ? 'Change control' : '变更控制')
     await expect(expand).toHaveAttribute('aria-expanded', 'false')
+    let reopened = await addRecord(section)
     await expect(titleInput).toHaveValue(title)
     await expect(typeInput).toHaveValue('PROCESS')
+    await closeRecordDrawer(reopened)
     await expand.click()
     await expect(collapse).toHaveAttribute('aria-expanded', 'true')
+    reopened = await addRecord(section)
     await expect(titleInput).toHaveValue(title)
     await expect(typeInput).toHaveValue('PROCESS')
+    await closeRecordDrawer(reopened)
     await collapse.click()
     await expect(expand).toHaveAttribute('aria-expanded', 'false')
+    reopened = await addRecord(section)
     await expect(titleInput).toHaveValue(title)
     await expect(typeInput).toHaveValue('PROCESS')
+    await closeRecordDrawer(reopened)
   }
   await expect.poll(() => page.evaluate(() => localStorage.getItem('qms.navigation.collapsed'))).toBe('true')
-  // Only the navigation preference, locale and route persist; no draft is submitted.
+  // Navigation preference, locale, route and the explicitly saved local draft persist; no record is submitted.
   await page.reload()
   await expect(page.locator('html')).toHaveAttribute('lang', 'en')
   await expect(page.getByRole('combobox', { name: 'Language', exact: true })).toHaveValue('en')
@@ -432,8 +454,13 @@ test('折叠侧栏切换语言与展开不丢草稿，刷新保留侧栏偏好�
   await expect(page.getByRole('button', { name: 'Expand sidebar', exact: true })).toHaveAttribute('aria-expanded', 'false')
   await expect.poll(() => page.locator('#business-navigation').evaluate((element) => element.getBoundingClientRect().width)).toBeCloseTo(76, 0)
   await expect(page.locator('#business-navigation').getByRole('link', { name: 'Change control', exact: true })).toHaveAttribute('aria-current', 'page')
-  await expect(page.getByLabel('Title', { exact: true })).toBeVisible()
+  await expect(section.locator('dialog[open], .object-create')).toHaveCount(0)
+  await expect(section.getByText('Saved draft', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible()
+  const restored = await addRecord(section)
+  await expect(restored.getByLabel('Title', { exact: true })).toHaveValue(title)
+  await expect(restored.getByLabel('Change type', { exact: true })).toHaveValue('PROCESS')
+  await closeRecordDrawer(restored)
   await expect.poll(() => page.evaluate(() => localStorage.getItem('qms.navigation.collapsed'))).toBe('true')
   await expectNoHorizontalOverflow(page)
   expect(writes, 'Sidebar, locale and reload interactions must not submit business writes').toEqual([])
@@ -517,7 +544,7 @@ test('双倍文字下顶部栏不遮挡侧栏，多行菜单提示不越过屏�
   await page.setViewportSize({ width: 1280, height: 900 })
   await loginAs(page)
   await openBusinessPage(page, '变更控制')
-  await page.getByLabel('标题', { exact: true }).waitFor()
+  await page.locator('.objects-section').getByRole('button', { name: '新增记录', exact: true }).waitFor()
   await page.addStyleTag({ content: 'html { font-size: 32px !important; }' })
   const sidebar = page.locator('#business-navigation')
   const toggle = sidebar.locator('.sidebar-toggle')

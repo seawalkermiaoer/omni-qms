@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{PgPool, Row};
 use thiserror::Error;
@@ -21,7 +22,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use uuid::Uuid;
 
-use crate::db::{append_audit, begin_tenant, AuditParams};
+use crate::db::{append_audit, begin_tenant, begin_tenant_context, AuditParams};
 use crate::error::ApiError;
 use qms_kernel::command::{assert_business_api_channel, deadline_allows_delivery};
 use qms_kernel::outbox::{
@@ -79,15 +80,20 @@ impl Endpoint {
     pub fn from_url(raw: &str) -> Result<Self, WorkerError> {
         assert_business_api_channel(raw).map_err(|error| WorkerError::Config(error.message()))?;
         let parsed = url::Url::parse(raw.trim())
-            .map_err(|error| WorkerError::Config(format!("invalid endpoint url {raw}: {error}")))?;
-        if parsed.scheme() != "http" {
-            return Err(WorkerError::Config(format!(
-                "only plaintext http endpoints are supported by this worker: {raw}"
-            )));
+            .map_err(|_| WorkerError::Config("invalid endpoint URL".into()))?;
+        if parsed.scheme() != "http"
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.fragment().is_some()
+            || raw.chars().any(char::is_control)
+        {
+            return Err(WorkerError::Config(
+                "endpoint must be HTTP without credentials, fragments or control characters".into(),
+            ));
         }
         let host = parsed
             .host_str()
-            .ok_or_else(|| WorkerError::Config(format!("endpoint {raw} has no host")))?;
+            .ok_or_else(|| WorkerError::Config("endpoint has no host".into()))?;
         let port = parsed.port().unwrap_or(80);
         let mut path = parsed.path().to_string();
         if let Some(query) = parsed.query() {
@@ -168,7 +174,7 @@ impl WorkerConfig {
             .filter(|p| !p.is_empty())
         {
             let (system, url) = pair.split_once('=').ok_or_else(|| {
-                WorkerError::Config(format!("endpoint `{pair}` is not a SYSTEM=url pair"))
+                WorkerError::Config("an endpoint is not a SYSTEM=url pair".into())
             })?;
             endpoints.insert(system.trim().to_string(), Endpoint::from_url(url)?);
         }
@@ -199,6 +205,154 @@ impl WorkerConfig {
     /// The source systems this worker may deliver to.
     pub fn systems(&self) -> Vec<String> {
         self.endpoints.keys().cloned().collect()
+    }
+}
+
+#[derive(Clone)]
+pub struct WorkerFleet {
+    pub tenants: Vec<WorkerConfig>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TenantWorkerInput {
+    tenant_id: Uuid,
+    worker_id: Option<String>,
+    endpoints: BTreeMap<String, EndpointInput>,
+    lease_seconds: Option<i64>,
+    timeout_ms: Option<u64>,
+    batch_size: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EndpointInput {
+    url: String,
+    token: Option<String>,
+}
+
+impl WorkerFleet {
+    pub fn from_json(raw: &str) -> Result<Self, WorkerError> {
+        let inputs: Vec<TenantWorkerInput> = serde_json::from_str(raw).map_err(|_| {
+            WorkerError::Config("QMS_OUTBOX_TENANTS must be a tenant configuration array".into())
+        })?;
+        if inputs.is_empty() {
+            return Err(WorkerError::Config(
+                "at least one tenant is required".into(),
+            ));
+        }
+        let mut tenants = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for input in inputs {
+            if input.tenant_id.is_nil() || !seen.insert(input.tenant_id) {
+                return Err(WorkerError::Config(
+                    "tenant IDs must be nonempty and unique".into(),
+                ));
+            }
+            if input.endpoints.is_empty() {
+                return Err(WorkerError::Config(
+                    "each tenant needs its own source endpoints".into(),
+                ));
+            }
+            let mut endpoints = BTreeMap::new();
+            for (system, source) in input.endpoints {
+                if system.trim().is_empty() || system != system.trim() {
+                    return Err(WorkerError::Config(
+                        "source system names must be nonblank and trimmed".into(),
+                    ));
+                }
+                let mut endpoint = Endpoint::from_url(&source.url).map_err(|_| {
+                    WorkerError::Config("invalid source business API endpoint".into())
+                })?;
+                if source
+                    .token
+                    .as_ref()
+                    .is_some_and(|token| token.is_empty() || token.chars().any(char::is_control))
+                {
+                    return Err(WorkerError::Config(
+                        "source bearer tokens must not contain control characters".into(),
+                    ));
+                }
+                endpoint.token = source.token;
+                endpoints.insert(system, endpoint);
+            }
+            let worker_id = input
+                .worker_id
+                .unwrap_or_else(|| format!("qms-outbox-{}", input.tenant_id));
+            if worker_id.trim().is_empty() {
+                return Err(WorkerError::Config("worker ID must not be blank".into()));
+            }
+            let mut config = WorkerConfig::new(input.tenant_id, worker_id, endpoints);
+            if let Some(lease) = input.lease_seconds {
+                if lease <= 0 {
+                    return Err(WorkerError::Config("lease_seconds must be positive".into()));
+                }
+                config.lease_seconds = lease;
+            }
+            if let Some(timeout) = input.timeout_ms {
+                if timeout == 0 {
+                    return Err(WorkerError::Config("timeout_ms must be positive".into()));
+                }
+                config.request_timeout = Duration::from_millis(timeout);
+            }
+            if config.request_timeout.as_secs() >= config.lease_seconds as u64 {
+                return Err(WorkerError::Config(
+                    "delivery timeout must be shorter than the claim lease".into(),
+                ));
+            }
+            if let Some(batch) = input.batch_size {
+                if batch <= 0 {
+                    return Err(WorkerError::Config("batch_size must be positive".into()));
+                }
+                config.batch_size = batch;
+            }
+            tenants.push(config);
+        }
+        Ok(Self { tenants })
+    }
+
+    pub fn from_env() -> Result<Self, WorkerError> {
+        match std::env::var("QMS_OUTBOX_TENANTS") {
+            Ok(raw) => {
+                if std::env::var("QMS_OUTBOX_TENANT_ID").is_ok()
+                    || std::env::var("QMS_OUTBOX_ENDPOINTS").is_ok()
+                {
+                    return Err(WorkerError::Config(
+                        "use either QMS_OUTBOX_TENANTS or single-tenant configuration, not both"
+                            .into(),
+                    ));
+                }
+                Self::from_json(&raw)
+            }
+            Err(std::env::VarError::NotPresent) => Ok(Self {
+                tenants: vec![WorkerConfig::from_env()?],
+            }),
+            Err(_) => Err(WorkerError::Config(
+                "QMS_OUTBOX_TENANTS is not valid Unicode".into(),
+            )),
+        }
+    }
+}
+
+pub async fn run_fleet_once(
+    pool: &PgPool,
+    fleet: &WorkerFleet,
+) -> Vec<(Uuid, Result<DeliveryReport, WorkerError>)> {
+    let mut reports = Vec::with_capacity(fleet.tenants.len());
+    for config in &fleet.tenants {
+        reports.push((config.tenant_id, run_once(pool, config).await));
+    }
+    reports
+}
+
+pub async fn run_fleet_forever(pool: &PgPool, fleet: &WorkerFleet, poll_interval: Duration) {
+    loop {
+        for (tenant_id, result) in run_fleet_once(pool, fleet).await {
+            if let Err(error) = result {
+                eprintln!("qms-outbox-worker tenant {tenant_id}: {error}");
+            }
+        }
+        tokio::time::sleep(poll_interval).await;
     }
 }
 
@@ -350,7 +504,11 @@ pub async fn record_outcome(
     outcome: DeliveryOutcome,
     detail: &str,
 ) -> Result<DeliveryState, WorkerError> {
-    let mut tx = begin_tenant(pool, config.tenant_id).await?;
+    let mut tx = begin_tenant_context(pool, config.tenant_id).await?;
+    // Lock the tenant before its audit chain, but retain outcomes after suspension.
+    let _: bool = sqlx::query_scalar("SELECT qms_tenant_is_active()")
+        .fetch_one(&mut *tx)
+        .await?;
     let row = sqlx::query(
         "SELECT status, attempts FROM outbox_messages
           WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
@@ -531,8 +689,17 @@ async fn post_json(
     idempotency_key: &str,
     timeout: Duration,
 ) -> Result<u16, String> {
-    let parsed = url::Url::parse(&endpoint.base_url)
-        .map_err(|error| format!("invalid endpoint url {}: {error}", endpoint.base_url))?;
+    if endpoint.path.chars().any(char::is_control)
+        || idempotency_key.chars().any(char::is_control)
+        || endpoint
+            .token
+            .as_ref()
+            .is_some_and(|token| token.chars().any(char::is_control))
+    {
+        return Err("HTTP request fields must not contain control characters".into());
+    }
+    let parsed =
+        url::Url::parse(&endpoint.base_url).map_err(|_| "invalid endpoint URL".to_string())?;
     if parsed.scheme() != "http" {
         return Err(format!(
             "only plaintext http endpoints are supported: {}",

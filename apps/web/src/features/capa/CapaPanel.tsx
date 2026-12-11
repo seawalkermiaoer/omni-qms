@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { DraftActions } from '@/shared/components/DraftActions'
+import { useDraftState } from '@/shared/lib/useDraftState'
 import { formatDateTime, formatNumber, useTranslation } from '@/shared/i18n'
 import {
   EvidenceRefRows,
@@ -10,20 +12,31 @@ import type { Capa, EffectivenessInput, EffectivenessResult } from '@/shared/typ
 
 export interface CapaPanelProps {
   capa: Capa
-  onSubmitEffectiveness: (input: EffectivenessInput) => void
+  onSubmitEffectiveness: (input: EffectivenessInput) => void | Promise<void>
   result: EffectivenessResult | null
+  busy?: boolean
 }
 
-export function CapaPanel({ capa, onSubmitEffectiveness, result }: CapaPanelProps) {
-  const { t } = useTranslation()
-  const [outcome, setOutcome] = useState<'EFFECTIVE' | 'INEFFECTIVE'>('EFFECTIVE')
-  const [evidence, setEvidence] = useState<EvidenceDraft[]>([emptyEvidenceDraft()])
-  const [reviewerActorId, setReviewerActorId] = useState('')
-  const [reviewedAt, setReviewedAt] = useState('')
-  const [metricResult, setMetricResult] = useState('')
-  const [errors, setErrors] = useState<string[]>([])
+const initialValues = {
+  outcome: 'EFFECTIVE' as 'EFFECTIVE' | 'INEFFECTIVE',
+  evidence: [emptyEvidenceDraft()] as EvidenceDraft[],
+  reviewerActorId: '', reviewedAt: '', metricResult: '',
+}
 
-  const handleSubmit = () => {
+export function CapaPanel({ capa, onSubmitEffectiveness, result, busy = false }: CapaPanelProps) {
+  const { t } = useTranslation()
+  const formRef = useRef<HTMLElement>(null)
+  const [values, setValues, draft] = useDraftState(`capa:effectiveness:${capa.id}:v1`, initialValues)
+  const { outcome, evidence, reviewerActorId, reviewedAt, metricResult } = values
+  const update = <K extends keyof typeof values>(key: K, value: typeof values[K]) =>
+    setValues((current) => ({ ...current, [key]: value }))
+  const [errors, setErrors] = useState<string[]>([])
+  const [submitting, setSubmitting] = useState(false)
+  const pending = useRef(false)
+  const disabled = busy || submitting
+
+  const handleSubmit = async () => {
+    if (busy || pending.current) return
     const nextErrors: string[] = []
     const refs = toEvidenceRefs(evidence)
     if (refs === null) nextErrors.push('capa.validation.effectivenessEvidence')
@@ -37,18 +50,29 @@ export function CapaPanel({ capa, onSubmitEffectiveness, result }: CapaPanelProp
     setErrors(nextErrors)
     if (nextErrors.length > 0 || refs === null) return
 
-    onSubmitEffectiveness({
-      capaId: capa.id,
-      outcome,
-      evidence: refs,
-      reviewerActorId: reviewerActorId.trim(),
-      reviewedAt: reviewedAt.trim(),
-      metricResult: metricResult.trim(),
-    })
+    pending.current = true
+    setSubmitting(true)
+    try {
+      await onSubmitEffectiveness({
+        capaId: capa.id,
+        outcome,
+        evidence: refs,
+        reviewerActorId: reviewerActorId.trim(),
+        reviewedAt: reviewedAt.trim(),
+        metricResult: metricResult.trim(),
+      })
+      draft.clear()
+      formRef.current?.dispatchEvent(new CustomEvent('qms-form-submitted', { bubbles: true }))
+    } catch {
+      // The section renders the server error; retain the draft for retry.
+    } finally {
+      pending.current = false
+      setSubmitting(false)
+    }
   }
 
   return (
-    <section className="capa-panel">
+    <section ref={formRef} className="capa-panel" data-draft-form>
       <h3>{capa.title}</h3>
       <p>{t('capa.rootCauseValue', { value: capa.rootCause })}</p>
       <p>{t('capa.criteriaValue', { value: capa.criteria })}</p>
@@ -79,12 +103,13 @@ export function CapaPanel({ capa, onSubmitEffectiveness, result }: CapaPanelProp
         </div>
       )}
 
+      <fieldset disabled={disabled}>
       <label htmlFor="capa-verdict">{t('capa.verdict')}</label>
       <select
         id="capa-verdict"
         value={outcome}
         onChange={(event) =>
-          setOutcome(event.target.value === 'INEFFECTIVE' ? 'INEFFECTIVE' : 'EFFECTIVE')
+          update('outcome', event.target.value === 'INEFFECTIVE' ? 'INEFFECTIVE' : 'EFFECTIVE')
         }
       >
         <option value="EFFECTIVE">{t('capa.effective')}</option>
@@ -94,14 +119,14 @@ export function CapaPanel({ capa, onSubmitEffectiveness, result }: CapaPanelProp
       {outcome === 'INEFFECTIVE' && <p className="capa-reopen-notice">{t('capa.reopenNotice')}</p>}
 
       <h4>{t('capa.effectivenessEvidence')}</h4>
-      <EvidenceRefRows labelPrefix={t('capa.effectivenessEvidence')} rows={evidence} onChange={setEvidence} />
+      <EvidenceRefRows labelPrefix={t('capa.effectivenessEvidence')} rows={evidence} onChange={(rows) => update('evidence', rows)} />
 
       <label htmlFor="capa-effectiveness-reviewer">{t('capa.reviewer')}</label>
       <input
         id="capa-effectiveness-reviewer"
         type="text"
         value={reviewerActorId}
-        onChange={(event) => setReviewerActorId(event.target.value)}
+        onChange={(event) => update('reviewerActorId', event.target.value)}
       />
 
       <label htmlFor="capa-reviewed-at">{t('capa.reviewedAt')}</label>
@@ -109,7 +134,7 @@ export function CapaPanel({ capa, onSubmitEffectiveness, result }: CapaPanelProp
         id="capa-reviewed-at"
         type="text"
         value={reviewedAt}
-        onChange={(event) => setReviewedAt(event.target.value)}
+        onChange={(event) => update('reviewedAt', event.target.value)}
       />
 
       <label htmlFor="capa-metric-result">{t('capa.metricResult')}</label>
@@ -117,12 +142,14 @@ export function CapaPanel({ capa, onSubmitEffectiveness, result }: CapaPanelProp
         id="capa-metric-result"
         type="text"
         value={metricResult}
-        onChange={(event) => setMetricResult(event.target.value)}
+        onChange={(event) => update('metricResult', event.target.value)}
       />
 
-      <button type="button" onClick={handleSubmit}>
+      <button type="button" disabled={disabled} onClick={handleSubmit}>
         {t('capa.submitEffectiveness')}
       </button>
+      </fieldset>
+      <DraftActions draft={draft} busy={disabled} />
     </section>
   )
 }

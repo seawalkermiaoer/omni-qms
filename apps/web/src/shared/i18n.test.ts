@@ -36,9 +36,9 @@ describe('internationalization resources', () => {
 
   it('localizes known API codes while preserving unknown diagnostic evidence', async () => {
     const known = new ApiError(401, { code: 'INVALID_CREDENTIALS', message: '邮箱或密码不正确', request_id: 'request-1' })
-    expect(translateError(known, 'auth.failed')).toContain('邮箱或密码不正确')
+    expect(translateError(known, 'auth.failed')).toContain('企业名称、邮箱或密码不正确')
     await i18n.changeLanguage('en')
-    expect(translateError(known, 'auth.failed')).toContain('Incorrect email or password')
+    expect(translateError(known, 'auth.failed')).toContain('Incorrect company name, email or password')
     expect(known.message).toBe('邮箱或密码不正确')
     expect(translateError(new Error('errors.contract'), 'auth.failed')).toBe(messages.en['errors.contract'])
     const unknown = new ApiError(409, { code: 'CUSTOM_GUARD', message: '证据原文', request_id: 'request-2' })

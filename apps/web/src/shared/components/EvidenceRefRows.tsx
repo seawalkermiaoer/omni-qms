@@ -89,6 +89,7 @@ export function EvidenceRefRows({ labelPrefix, rows, onChange }: EvidenceRefRows
                 <td>
                   <button
                     type="button"
+                    data-draft-change
                     aria-label={t('evidence.removeRow', { labelPrefix, position })}
                     disabled={rows.length === 1}
                     onClick={() => onChange(rows.filter((_, rowIndex) => rowIndex !== index))}
@@ -101,7 +102,7 @@ export function EvidenceRefRows({ labelPrefix, rows, onChange }: EvidenceRefRows
           })}
         </tbody>
       </table>
-      <button type="button" onClick={() => onChange([...rows, emptyEvidenceDraft()])}>
+      <button type="button" data-draft-change onClick={() => onChange([...rows, emptyEvidenceDraft()])}>
         {t('evidence.add', { labelPrefix })}
       </button>
     </div>

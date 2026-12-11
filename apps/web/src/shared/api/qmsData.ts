@@ -4,6 +4,7 @@ import {
   auditListWireSchema,
   auditVerifyWireSchema,
   autoOqWireSchema,
+  capaListWireSchema,
   capaWireSchema,
   containmentListWireSchema,
   containmentWireSchema,
@@ -56,19 +57,19 @@ function evidenceWire(refs: EvidenceRefInput[]): Array<Record<string, string>> {
   }))
 }
 
-function mapCapa(wire: ReturnType<typeof capaWireSchema.parse>, input: CapaPlanInput): Capa {
+function mapCapa(wire: ReturnType<typeof capaWireSchema.parse>, input: CapaPlanInput | null): Capa {
   return {
     id: wire.id,
-    title: optionalString(wire.title) ?? input.title,
-    rootCause: optionalString(wire.root_cause) ?? input.rootCause,
-    criteria: optionalString(wire.criteria) ?? input.criteria,
-    metric: optionalString(wire.metric) ?? input.metric,
+    title: optionalString(wire.title) ?? input?.title ?? '',
+    rootCause: optionalString(wire.root_cause) ?? input?.rootCause ?? '',
+    criteria: optionalString(wire.criteria) ?? input?.criteria ?? '',
+    metric: optionalString(wire.metric) ?? input?.metric ?? '',
     observationWindowStart:
-      optionalString(wire.observation_window_start) ?? input.observationWindowStart,
-    observationWindowEnd: optionalString(wire.observation_window_end) ?? input.observationWindowEnd,
-    ownerActorId: optionalString(wire.owner_actor_id) ?? input.ownerActorId,
-    reviewerActorId: optionalString(wire.reviewer_actor_id) ?? input.reviewerActorId,
-    dueDate: optionalString(wire.due_date) ?? input.dueDate,
+      optionalString(wire.observation_window_start) ?? input?.observationWindowStart ?? '',
+    observationWindowEnd: optionalString(wire.observation_window_end) ?? input?.observationWindowEnd ?? '',
+    ownerActorId: optionalString(wire.owner_actor_id) ?? input?.ownerActorId ?? '',
+    reviewerActorId: optionalString(wire.reviewer_actor_id) ?? input?.reviewerActorId ?? '',
+    dueDate: optionalString(wire.due_date) ?? input?.dueDate ?? '',
   }
 }
 
@@ -177,6 +178,23 @@ export function createQmsDataApi(client: ApiClient): QmsDataApi {
         schema: eventListWireSchema,
       })
       return body.items.map(mapEvent)
+    },
+
+    async createEventFromSource(input) {
+      const wire = await client.request('/api/v1/events/from-source', {
+        method: 'POST',
+        idempotencyKey: newIdempotencyKey(),
+        body: {
+          source_record_id: input.sourceRecordId,
+          rule_id: input.ruleId,
+          title: input.title,
+          severity: input.severity,
+          description: input.description,
+          dry_run: false,
+        },
+        schema: eventWireSchema,
+      })
+      return mapEvent(wire)
     },
 
     async getEvent(eventId) {
@@ -326,6 +344,15 @@ export function createQmsDataApi(client: ApiClient): QmsDataApi {
         substitutesForCustomerAcceptance: wire.substitutes_for_customer_acceptance,
       }
       return report
+    },
+
+    async listCapas(eventId) {
+      const filter = eventId === null ? '' : `&event_id=${encodeURIComponent(eventId)}`
+      const body = await client.request(`/api/v1/capas?limit=200${filter}`, {
+        method: 'GET',
+        schema: capaListWireSchema,
+      })
+      return body.items.map((item) => mapCapa(item, null))
     },
 
     async createCapa(input) {

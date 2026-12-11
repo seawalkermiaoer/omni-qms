@@ -222,29 +222,33 @@ async fn a_replayed_request_raises_no_alarm() {
 async fn idempotency_keys_are_scoped_per_tenant() {
     let app = create_app().await;
     let key = idem_key();
-
-    let (status, _) = send(
-        &app,
-        Req::post("/api/v1/source-records")
-            .token(SOURCE_TOKEN)
-            .idem(&key)
-            .body(source_body("LIMS-IDEM-0003")),
+    let token_a = qa_token(&app).await;
+    let token_b = tenant_b_token(&app).await;
+    for (token, scope) in [
+        (&token_a, "TENANT-A-IDEMPOTENCY"),
+        (&token_b, "TENANT-B-IDEMPOTENCY"),
+    ] {
+        let (status, body) = send(
+            &app,
+            Req::post("/api/v1/recalls")
+                .token(token)
+                .idem(&key)
+                .body(json!({
+                    "recall_level": "LEVEL_2", "scope": scope,
+                    "started_at": "2026-12-01T08:00:00Z", "dry_run": false,
+                })),
+        )
+        .await;
+        assert_eq!(status, axum::http::StatusCode::CREATED, "{body}");
+    }
+    let rows: Vec<(uuid::Uuid, String)> = sqlx::query_as(
+        "SELECT tenant_id, key FROM idempotency_keys WHERE key = $1 ORDER BY tenant_id",
     )
-    .await;
-    assert_eq!(status, axum::http::StatusCode::CREATED);
-
-    // Tenant B reusing the same key with a different payload must not be
-    // rejected because of tenant A's record; but tenant B cannot use the
-    // source token at all (fixed server-side actor belongs to tenant A).
-    let (status, body) = send(
-        &app,
-        Req::post("/api/v1/source-records")
-            .token(SOURCE_TOKEN)
-            .idem(&key)
-            .body(source_body("LIMS-IDEM-0004")),
-    )
-    .await;
-    assert_eq!(status, axum::http::StatusCode::CONFLICT, "{body}");
+    .bind(&key)
+    .fetch_all(&app.admin_pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, vec![(TENANT_A, key.clone()), (TENANT_B, key)]);
 
     app.cleanup().await;
 }

@@ -92,6 +92,18 @@ async fn openapi_document_publishes_all_fourteen_object_contracts() {
         );
     }
 
+    assert!(doc["paths"]["/capas"]["get"].is_object());
+    assert!(doc["paths"]["/capas"]["post"].is_object());
+
+    let login_schema = &doc["paths"]["/auth/login"]["post"]["requestBody"]["content"]
+        ["application/json"]["schema"];
+    assert_eq!(
+        login_schema["required"],
+        serde_json::json!(["company_name", "email", "password"])
+    );
+    assert_eq!(login_schema["properties"]["company_name"]["type"], "string");
+    assert_eq!(login_schema["properties"]["password"]["writeOnly"], true);
+
     // A contract document is still tenant-scoped surface: no anonymous read.
     let (anonymous, body) = send(&app, Req::get("/api/v1/openapi.json")).await;
     assert_eq!(

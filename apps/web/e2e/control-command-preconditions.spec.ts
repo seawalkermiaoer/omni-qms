@@ -15,7 +15,7 @@ import {
   sourceEvidenceRef,
   uniqueRef,
 } from './support/api'
-import { loginAs, openEvent } from './support/ui'
+import { eventRecordDrawer, loginAs, openEvent } from './support/ui'
 
 /**
  * 控制命令前置条件：唯一 ID、目标与版本、授权依据、截止时间；回执必须针对
@@ -204,12 +204,18 @@ test('回执必须针对命令所依据的目标版本；过期的命令不再�
 })
 
 test('界面发起围堵必须填写目标版本与授权依据', async ({ page }) => {
-  const { title } = await eventFromLims('E2E 命令界面前置条件')
+  const { title, eventId } = await eventFromLims('E2E 命令界面前置条件')
 
   await loginAs(page)
   await openEvent(page, title)
 
-  const form = page.locator('.containment-form')
+  const eventDrawer = eventRecordDrawer(page)
+  await eventDrawer.locator('.containment-list').getByRole('button', { name: '新增记录', exact: true }).click()
+  const form = eventDrawer.locator('.containment-form')
+  await expect(form).toBeVisible()
+  const containmentDrawer = eventDrawer.locator('.containment-list > dialog[open]')
+  await expect.poll(() => containmentDrawer.evaluate((element) => element.matches(':modal'))).toBe(true)
+  await expect(eventDrawer.locator('.event-workbench')).toBeVisible()
   await form.getByLabel('围堵原因').fill('MICROBIOLOGICAL')
   await form.getByLabel('目标系统').fill(SYSTEM)
   await form.getByLabel('目标对象').fill('LOT-2026-0001')
@@ -228,14 +234,17 @@ test('界面发起围堵必须填写目标版本与授权依据', async ({ page 
   const responsePromise = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
-      new URL(response.url()).pathname === '/api/v1/containment-actions' &&
-      response.status() === 201,
+      new URL(response.url()).pathname === '/api/v1/containment-actions',
   )
   await form.getByRole('button', { name: '发起围堵' }).click()
   const response = await responsePromise
+  expect(response.status()).toBe(201)
+  expect(response.request().postDataJSON().event_id).toBe(eventId)
   const action: Record<string, unknown> = await response.json()
+  expect(action.event_id).toBe(eventId)
+  await expect(form).toHaveCount(0)
 
-  await expect(page.getByText('LOT_HOLD LOT-2026-0001')).toBeVisible()
+  await expect(eventDrawer.getByText('LOT_HOLD LOT-2026-0001')).toBeVisible()
 
   const qa = await loginApi(QA)
   const delivered = await recordSimulatedDelivery(qa.token, String(action.outbox_message_id))

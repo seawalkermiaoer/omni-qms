@@ -1,10 +1,27 @@
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { ApiError, createApiClient } from './client'
+import { createQmsApi } from './qms'
 
 const eventSchema = z.object({ id: z.string(), status: z.string() })
 
 describe('API client', () => {
+  it('sends company name with email and password in the login JSON body', async () => {
+    const credentials = {
+      company_name: 'Synthetic Tenant A (development only)', email: 'qa@example.test', password: 'QaPass123!',
+    }
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({
+      token: 'session-token',
+      actor: { id: 'actor-qa', tenant_id: 'tenant-a', kind: 'HUMAN', display_name: 'QA', max_gate: 'G3' },
+    }), { status: 200 }))
+    const api = createQmsApi(createApiClient({ baseUrl: '', getToken: () => null, fetchImpl }))
+
+    await api.login(credentials)
+
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('/api/v1/auth/login')
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toEqual(credentials)
+  })
+
   it('sends the server session token and a stable idempotency key', async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(JSON.stringify({ id: 'event-1', status: 'AI_DRAFTED' }), {

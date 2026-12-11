@@ -26,26 +26,31 @@ export const SOURCE_TOKEN = process.env.QMS_SOURCE_TOKEN ?? ''
 export const SOURCE_B_TOKEN = process.env.QMS_SOURCE_B_TOKEN ?? ''
 
 export interface Credentials {
+  company_name: string
   email: string
   password: string
 }
 
 export const QA: Credentials = {
+  company_name: process.env.E2E_COMPANY_NAME ?? 'Synthetic Tenant A (development only)',
   email: process.env.E2E_QA_EMAIL ?? 'qa@example.test',
   password: process.env.E2E_QA_PASSWORD ?? 'QaPass123!',
 }
 
 export const DIRECTOR: Credentials = {
+  company_name: process.env.E2E_COMPANY_NAME ?? 'Synthetic Tenant A (development only)',
   email: process.env.E2E_DIRECTOR_EMAIL ?? 'director@example.test',
   password: process.env.E2E_DIRECTOR_PASSWORD ?? 'Director456!',
 }
 
 export const TENANT_B_QA: Credentials = {
+  company_name: process.env.E2E_TENANT_B_COMPANY_NAME ?? 'Synthetic Tenant B (development only)',
   email: process.env.E2E_TENANT_B_EMAIL ?? 'qa-b@example.test',
   password: process.env.E2E_TENANT_B_PASSWORD ?? 'QaPass456!',
 }
 
 export const OPERATOR: Credentials = {
+  company_name: process.env.E2E_COMPANY_NAME ?? 'Synthetic Tenant A (development only)',
   email: process.env.E2E_OPERATOR_EMAIL ?? 'operator@example.test',
   password: process.env.E2E_OPERATOR_PASSWORD ?? 'Operator789!',
 }

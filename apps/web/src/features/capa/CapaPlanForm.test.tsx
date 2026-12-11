@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { i18n } from '@/shared/i18n'
 import userEvent from '@testing-library/user-event'
 import { CapaPlanForm } from '@/features/capa/CapaPlanForm'
@@ -19,6 +19,70 @@ async function fillValidPlan() {
 }
 
 describe('CAPA 计划', () => {
+  it('saves all plan fields and incomplete evidence rows without validating, isolated by event', async () => {
+    const onSubmit = vi.fn()
+    const first = render(<CapaPlanForm eventId="event-1" onSubmit={onSubmit} />)
+    await fillValidPlan()
+    await userEvent.click(screen.getByRole('button', { name: '新增根因证据' }))
+    await userEvent.selectOptions(screen.getByLabelText('根因证据类型 2'), 'CONTROLLED_DOCUMENT')
+    await userEvent.type(screen.getByLabelText('根因证据编号 2'), 'unfinished-document')
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('records.saveDraft') }))
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    first.unmount()
+
+    const other = render(<CapaPlanForm eventId="event-2" onSubmit={onSubmit} />)
+    expect(screen.getByLabelText('CAPA 标题')).toHaveValue('')
+    expect(screen.queryByLabelText('根因证据编号 2')).not.toBeInTheDocument()
+    other.unmount()
+
+    const restored = render(<CapaPlanForm eventId="event-1" onSubmit={onSubmit} />)
+    expect(screen.getByLabelText('CAPA 标题')).toHaveValue('冷链偏离 CAPA')
+    expect(screen.getByLabelText('根因')).toHaveValue('转运车保温失效')
+    expect(screen.getByLabelText('判定标准')).toHaveValue('观察窗口内无再次偏离')
+    expect(screen.getByLabelText('度量指标')).toHaveValue('excursion_count')
+    expect(screen.getByLabelText('观察窗口开始')).toHaveValue('2026-11-01T00:00:00Z')
+    expect(screen.getByLabelText('观察窗口结束')).toHaveValue('2026-12-01T00:00:00Z')
+    expect(screen.getByLabelText('责任人')).toHaveValue('actor-qa')
+    expect(screen.getByLabelText('审核人')).toHaveValue('actor-director')
+    expect(screen.getByLabelText('到期日')).toHaveValue('2026-12-31T00:00:00Z')
+    expect(screen.getByLabelText('根因证据类型 2')).toHaveValue('CONTROLLED_DOCUMENT')
+    expect(screen.getByLabelText('根因证据编号 2')).toHaveValue('unfinished-document')
+    expect(screen.getByLabelText('根因证据版本 2')).toHaveValue('')
+    await userEvent.click(screen.getByRole('button', { name: '提交 CAPA 计划' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('必须附根因证据')
+    expect(screen.getByRole('button', { name: i18n.t('records.deleteDraft') })).toBeInTheDocument()
+    restored.unmount()
+    render(<CapaPlanForm eventId="event-1" onSubmit={onSubmit} />)
+    expect(screen.getByLabelText('根因证据编号 2')).toHaveValue('unfinished-document')
+  })
+
+  it('retains a saved draft on server failure and clears it only after a successful pending submission', async () => {
+    let finish!: () => void
+    const onSubmit = vi.fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error('CAPA_PLAN_INVALID'))
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve }))
+    const first = render(<CapaPlanForm eventId="event-1" onSubmit={onSubmit} />)
+    await fillValidPlan()
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('records.saveDraft') }))
+    await userEvent.click(screen.getByRole('button', { name: '提交 CAPA 计划' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(screen.getByRole('button', { name: i18n.t('records.deleteDraft') })).toBeInTheDocument()
+    first.unmount()
+    const restored = render(<CapaPlanForm eventId="event-1" onSubmit={onSubmit} />)
+    expect(screen.getByLabelText('CAPA 标题')).toHaveValue('冷链偏离 CAPA')
+    await userEvent.click(screen.getByRole('button', { name: '提交 CAPA 计划' }))
+    expect(screen.getByRole('button', { name: '提交 CAPA 计划' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: i18n.t('records.saveDraft') })).toBeDisabled()
+    expect(screen.getByLabelText('根因证据编号 1')).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: '提交 CAPA 计划' }))
+    expect(onSubmit).toHaveBeenCalledTimes(2)
+    await act(async () => { finish() })
+    expect(screen.queryByRole('button', { name: i18n.t('records.deleteDraft') })).not.toBeInTheDocument()
+    restored.unmount()
+    render(<CapaPlanForm eventId="event-1" onSubmit={onSubmit} />)
+    expect(screen.getByLabelText('CAPA 标题')).toHaveValue('')
+  })
   it('switches validation and labels without changing a drafted plan or ISO dates', async () => {
     const onSubmit = vi.fn()
     render(<CapaPlanForm eventId="event-1" onSubmit={onSubmit} />)

@@ -349,7 +349,12 @@ async fn seeded_demo_credentials_are_rejected_in_production_mode() {
         .uri("/api/v1/auth/login")
         .header(axum::http::header::CONTENT_TYPE, "application/json")
         .body(axum::body::Body::from(
-            serde_json::to_vec(&json!({"email": QA_EMAIL, "password": QA_PASSWORD})).unwrap(),
+            serde_json::to_vec(&json!({
+                "company_name": COMPANY_A,
+                "email": QA_EMAIL,
+                "password": QA_PASSWORD
+            }))
+            .unwrap(),
         ))
         .unwrap();
     let response = tower::ServiceExt::oneshot(router.clone(), request)

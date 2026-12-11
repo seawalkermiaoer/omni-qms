@@ -29,6 +29,14 @@ export interface AuditEntry {
   payload: Record<string, unknown>
 }
 
+export interface CreateEventFromSourceInput {
+  sourceRecordId: string
+  ruleId: string
+  title: string
+  severity: QualityEvent['severity']
+  description: string
+}
+
 export interface ReviseEventInput {
   eventId: string
   version: number
@@ -53,6 +61,7 @@ export interface ReplayOutboxInput {
 
 export interface QmsDataApi {
   listEvents(): Promise<QualityEvent[]>
+  createEventFromSource(input: CreateEventFromSourceInput): Promise<QualityEvent>
   getEvent(eventId: string): Promise<QualityEvent>
   reviseEvent(input: ReviseEventInput): Promise<void>
   signEvent(input: SignEventInput): Promise<void>
@@ -62,6 +71,7 @@ export interface QmsDataApi {
   listAuditEntries(objectId: string): Promise<AuditEntry[]>
   verifyAuditChain(): Promise<AuditVerifyResult>
   runAutoOq(): Promise<AutoOqReport>
+  listCapas(eventId: string | null): Promise<Capa[]>
   createCapa(input: CapaPlanInput): Promise<Capa>
   submitCapaEffectiveness(input: EffectivenessInput): Promise<EffectivenessResult>
   createRecall(input: CreateRecallInput): Promise<RecallCase>

@@ -5,6 +5,7 @@ import { navigation, objectTypes } from '@/shared/navigation'
 import userEvent from '@testing-library/user-event'
 import { App } from '@/App'
 import type { QmsApi } from '@/shared/api/qms'
+import { ApiError } from '@/shared/api/client'
 import type { QmsDataApi } from '@/shared/api/data'
 import type { ObjectsApi } from '@/shared/api/objects'
 import type { QualityEvent } from '@/shared/types'
@@ -66,6 +67,8 @@ function stubApi(overrides: Partial<QmsApi> = {}): QmsApi {
 
 function stubDataApi(overrides: Partial<QmsDataApi> = {}): QmsDataApi {
   return {
+    createEventFromSource: vi.fn(async () => event),
+    listCapas: vi.fn(async () => []),
     listEvents: vi.fn(async () => [event]),
     getEvent: vi.fn(async () => event),
     reviseEvent: vi.fn(async () => undefined),
@@ -169,6 +172,7 @@ describe('应用外壳', () => {
     localStorage.setItem('qms.navigation.collapsed', 'true')
     renderSignedIn()
     const link = await screen.findByRole('link', { name: '指令投递' })
+    await waitFor(() => expect(document.querySelector('.page-heading h1')).toHaveFocus())
     const label = within(link).getByText('指令投递')
     const top = edge === 'top' ? 0 : window.innerHeight - 64
     vi.spyOn(link, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, top, 60, 48))
@@ -183,6 +187,7 @@ describe('应用外壳', () => {
     localStorage.setItem('qms.navigation.collapsed', 'true')
     renderSignedIn()
     const link = await screen.findByRole('link', { name: '指令投递' })
+    await waitFor(() => expect(document.querySelector('.page-heading h1')).toHaveFocus())
     const label = within(link).getByText('指令投递')
     vi.spyOn(link, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, 700, 60, 48))
     vi.spyOn(label, 'getBoundingClientRect').mockReturnValue(new DOMRect(84, 0, 240, 108))
@@ -231,14 +236,16 @@ describe('应用外壳', () => {
   it('匿名状态展示登录表单', async () => {
     render(<App api={stubApi()} dataApi={stubDataApi()} objectsApi={stubObjectsApi()} storage={memoryStorage()} />)
 
-    expect(await screen.findByLabelText('邮箱')).toBeInTheDocument()
+    expect(await screen.findByLabelText('企业名称')).toHaveValue('')
+    expect(screen.getByLabelText('邮箱')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '登录质量工作台' })).toBeInTheDocument()
   })
 
   it('登录成功后进入工作台并显示当前主体', async () => {
     render(<App api={stubApi()} dataApi={stubDataApi()} objectsApi={stubObjectsApi()} storage={memoryStorage()} />)
 
-    await userEvent.type(await screen.findByLabelText('邮箱'), 'qa@example.test')
+    await userEvent.type(await screen.findByLabelText('企业名称'), '  Synthetic Tenant A (development only)  ')
+    await userEvent.type(screen.getByLabelText('邮箱'), '  qa@example.test  ')
     await userEvent.type(screen.getByLabelText('密码'), 'QaPass123!')
     await userEvent.click(screen.getByRole('button', { name: '登录质量工作台' }))
 
@@ -249,27 +256,47 @@ describe('应用外壳', () => {
   it('登录后渲染质量事件工作台', async () => {
     render(<App api={stubApi()} dataApi={stubDataApi()} objectsApi={stubObjectsApi()} storage={memoryStorage()} />)
 
-    await userEvent.type(await screen.findByLabelText('邮箱'), 'qa@example.test')
+    await userEvent.type(await screen.findByLabelText('企业名称'), '  Synthetic Tenant A (development only)  ')
+    await userEvent.type(screen.getByLabelText('邮箱'), '  qa@example.test  ')
     await userEvent.type(screen.getByLabelText('密码'), 'QaPass123!')
     await userEvent.click(screen.getByRole('button', { name: '登录质量工作台' }))
 
-    expect(await screen.findByRole('heading', { name: '巴氏杀菌 CCP 越限' })).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: event.title }))
+    expect(await screen.findByRole('heading', { name: event.title })).toBeInTheDocument()
   })
 
-  it('凭据错误时显示后端错误信息且停留在登录页', async () => {
+  it('企业或凭据错误显示双语错误、保留输入并允许重试', async () => {
     const api = stubApi({
       login: vi.fn(async () => {
-        throw new Error('邮箱或密码不正确')
+        throw new ApiError(401, { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials', request_id: 'req-login' })
       }),
     })
-    render(<App api={api} dataApi={stubDataApi()} objectsApi={stubObjectsApi()} storage={memoryStorage()} />)
+    const storage = memoryStorage()
+    render(<App api={api} dataApi={stubDataApi()} objectsApi={stubObjectsApi()} storage={storage} />)
 
-    await userEvent.type(await screen.findByLabelText('邮箱'), 'qa@example.test')
-    await userEvent.type(screen.getByLabelText('密码'), 'wrong-pass')
+    await userEvent.type(await screen.findByLabelText('企业名称'), 'Wrong company')
+    await userEvent.type(screen.getByLabelText('邮箱'), 'qa@example.test')
+    await userEvent.type(screen.getByLabelText('密码'), 'QaPass123!')
     await userEvent.click(screen.getByRole('button', { name: '登录质量工作台' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('邮箱或密码不正确')
-    expect(screen.getByRole('button', { name: '登录质量工作台' })).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent('企业名称、邮箱或密码不正确')
+    expect(screen.getByLabelText('企业名称')).toHaveValue('Wrong company')
+    expect(screen.getByLabelText('密码')).toHaveValue('QaPass123!')
+    expect(screen.getByRole('button', { name: '登录质量工作台' })).toBeEnabled()
+    expect(storage.getItem('qms.session.token')).toBeNull()
+    await userEvent.selectOptions(screen.getByLabelText('语言'), 'en')
+    expect(screen.getByRole('alert')).toHaveTextContent('Incorrect company name, email or password')
+    expect(screen.getByLabelText('Company name')).toHaveValue('Wrong company')
+
+    vi.mocked(api.login).mockResolvedValue({ token: 'tok-1', actor })
+    await userEvent.clear(screen.getByLabelText('Company name'))
+    await userEvent.type(screen.getByLabelText('Company name'), '  Synthetic Tenant A (development only)  ')
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in to quality workbench' }))
+    expect(api.login).toHaveBeenLastCalledWith({
+      company_name: 'Synthetic Tenant A (development only)', email: 'qa@example.test', password: 'QaPass123!',
+    })
+    expect(await screen.findByRole('button', { name: 'Sign out' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('登出后回到登录表单', async () => {
@@ -321,7 +348,7 @@ describe('业务导航与国际化', () => {
       expect(within(nav).getByRole('link', { name: i18n.t(item.label) })).toHaveAttribute('href', `#${item.path}`)
     }
     expect(within(nav).getByRole('link', { name: '工作台' })).toHaveAttribute('aria-current', 'page')
-    expect(await screen.findByRole('heading', { name: event.title })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: event.title })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: '未送达指令' })).not.toBeInTheDocument()
     expect(api.listOutboxMessages).not.toHaveBeenCalled()
   })
@@ -483,10 +510,10 @@ describe('业务导航与国际化', () => {
 
   it('中英文切换不改变当前路由和业务原文', async () => {
     renderSignedIn()
-    expect(await screen.findByRole('heading', { name: event.title })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: event.title })).toBeInTheDocument()
     await userEvent.selectOptions(screen.getByLabelText('语言'), 'en')
     expect(screen.getByRole('navigation', { name: 'Business navigation' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: event.title })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: event.title })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('link', { name: 'Source synchronization' }))
     await userEvent.selectOptions(screen.getByLabelText('Language'), 'zh-CN')
     expect(window.location.hash).toBe('#/system/sync')

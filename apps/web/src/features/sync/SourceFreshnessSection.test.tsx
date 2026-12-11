@@ -20,6 +20,8 @@ const responsibility: SourceResponsibility = {
 
 function fakeApi(items: SourceFreshness[]): QmsDataApi {
   return {
+    createEventFromSource: vi.fn(async () => { throw new Error('unused') }),
+    listCapas: vi.fn(async () => []),
     listEvents: vi.fn(async () => []),
     getEvent: vi.fn(async () => {
       throw new Error('unused')

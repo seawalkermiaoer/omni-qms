@@ -16,6 +16,8 @@ const recall: RecallCase = {
 
 function fakeApi(overrides: Partial<QmsDataApi> = {}): QmsDataApi {
   return {
+    createEventFromSource: vi.fn(async () => { throw new Error('unused') }),
+    listCapas: vi.fn(async () => []),
     listEvents: vi.fn(async () => []),
     getEvent: vi.fn(async () => {
       throw new Error('unused')
@@ -75,12 +77,86 @@ function renderSection(api: QmsDataApi) {
 }
 
 describe('召回区块', () => {
+  it('saves incomplete creation, keeps errors in the drawer, blocks duplicates and closes on success', async () => {
+    let finish!: (value: RecallCase) => void
+    let records: RecallCase[] = []
+    const api = fakeApi({
+      listRecalls: vi.fn(async () => records),
+      createRecall: vi.fn<() => Promise<RecallCase>>()
+        .mockRejectedValueOnce(new Error('RECALL_INVALID'))
+        .mockImplementationOnce(() => new Promise<RecallCase>((resolve) => { finish = resolve })),
+    })
+    renderSection(api)
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('records.add') }))
+    await userEvent.selectOptions(screen.getByLabelText('召回级别'), 'LEVEL_3')
+    await userEvent.type(screen.getByLabelText('召回范围'), '未完成范围')
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('records.saveDraft') }))
+    expect(api.createRecall).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('records.close') }))
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('records.add') }))
+    expect(screen.getByLabelText('召回范围')).toHaveValue('未完成范围')
+    expect(screen.getByLabelText('召回级别')).toHaveValue('LEVEL_3')
+    expect(screen.getByLabelText('启动时间')).toHaveValue('')
+    await userEvent.type(screen.getByLabelText('启动时间'), recall.startedAt)
+    await userEvent.click(screen.getByRole('button', { name: '创建召回' }))
+    const error = await screen.findByRole('alert')
+    expect(screen.getByRole('dialog')).toContainElement(error)
+    expect(error).toHaveTextContent('RECALL_INVALID')
+    expect(screen.getByRole('button', { name: i18n.t('records.deleteDraft') })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '创建召回' }))
+    expect(screen.getByRole('button', { name: '创建召回' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: i18n.t('records.close') })).toBeDisabled()
+    expect(screen.getByRole('button', { name: i18n.t('records.saveDraft') })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: '创建召回' }))
+    expect(api.createRecall).toHaveBeenCalledTimes(2)
+    records = [recall]
+    await act(async () => { finish(recall) })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.queryByLabelText('受影响数量')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('records.add') }))
+    expect(screen.getByLabelText('召回范围')).toHaveValue('')
+    expect(screen.getByLabelText('召回级别')).toHaveValue('LEVEL_2')
+    expect(screen.queryByRole('button', { name: i18n.t('records.deleteDraft') })).not.toBeInTheDocument()
+  })
+  it('defaults to the list without selecting a record or rendering inline inputs', async () => {
+    renderSection(fakeApi())
+    const record = await screen.findByRole('button', { name: `二级召回 · ${recall.scope}` })
+    expect(screen.queryByLabelText('召回范围')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('受影响数量')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: i18n.t('records.add') })).toBeInTheDocument()
+    await userEvent.click(record)
+    expect(screen.getByRole('dialog')).toContainElement(screen.getByLabelText('受影响数量'))
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('records.close') }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('records.add') }))
+    expect(screen.getByRole('dialog')).toContainElement(screen.getByLabelText('召回范围'))
+  })
+
+  it('discards unsaved create fields on explicit close confirmation', async () => {
+    renderSection(fakeApi())
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('records.add') }))
+    await userEvent.type(screen.getByLabelText('召回范围'), '不保存的编辑')
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('records.close') }))
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('records.discardChanges') }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('records.add') }))
+    expect(screen.getByLabelText('召回范围')).toHaveValue('')
+  })
+
+  it('shows an empty list instead of a permanent create form', async () => {
+    renderSection(fakeApi({ listRecalls: vi.fn(async () => []) }))
+    expect(await screen.findByText(i18n.t('records.empty'))).toBeInTheDocument()
+    expect(screen.queryByLabelText('召回范围')).not.toBeInTheDocument()
+  })
   it('uses English recall menus while preserving levels, business scope and ISO input', async () => {
     await i18n.changeLanguage('en')
     const api = fakeApi({ createRecall: vi.fn(async () => { throw null }) })
     renderSection(api)
     expect(await screen.findByRole('navigation', { name: 'Recall cases' })).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: `Level 2 recall · ${recall.scope}` })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('records.add') }))
     await userEvent.selectOptions(screen.getByLabelText('Recall level'), 'LEVEL_3')
     await userEvent.type(screen.getByLabelText('Recall scope'), '原始召回范围')
     await userEvent.type(screen.getByLabelText('Start time'), '2026-12-05T00:00:00Z')
@@ -98,7 +174,8 @@ describe('召回区块', () => {
     const api = fakeApi()
     renderSection(api)
 
-    await userEvent.type(await screen.findByLabelText('召回范围'), 'LOT-2026-0001 and downstream')
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('records.add') }))
+    await userEvent.type(screen.getByLabelText('召回范围'), 'LOT-2026-0001 and downstream')
     await userEvent.type(screen.getByLabelText('启动时间'), '2026-12-05T00:00:00Z')
     await userEvent.click(screen.getByRole('button', { name: '创建召回' }))
 
@@ -110,7 +187,8 @@ describe('召回区块', () => {
       }),
     )
 
-    await userEvent.type(await screen.findByLabelText('受影响数量'), '200')
+    await userEvent.click(await screen.findByRole('button', { name: `二级召回 · ${recall.scope}` }))
+    await userEvent.type(screen.getByLabelText('受影响数量'), '200')
     await userEvent.type(screen.getByLabelText('批号 1'), 'LOT-A')
     await userEvent.type(screen.getByLabelText('数量 1'), '200')
     await userEvent.click(screen.getByRole('button', { name: '提交数量核对' }))
@@ -135,7 +213,8 @@ describe('召回区块', () => {
     })
     renderSection(api)
 
-    await userEvent.type(await screen.findByLabelText('受影响数量'), '200')
+    await userEvent.click(await screen.findByRole('button', { name: `二级召回 · ${recall.scope}` }))
+    await userEvent.type(screen.getByLabelText('受影响数量'), '200')
     await userEvent.type(screen.getByLabelText('批号 1'), 'LOT-A')
     await userEvent.type(screen.getByLabelText('数量 1'), '200')
     await userEvent.click(screen.getByRole('button', { name: '提交数量核对' }))

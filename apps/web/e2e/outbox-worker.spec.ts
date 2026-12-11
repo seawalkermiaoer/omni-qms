@@ -15,7 +15,7 @@ import {
   must,
   uniqueRef,
 } from './support/api'
-import { loginAs, openBusinessPage } from './support/ui'
+import { closeRecordDrawer, loginAs, openBusinessPage } from './support/ui'
 
 /**
  * 持久化 Outbox worker：指令经源系统业务 API 写回，租约是持久化检查点，
@@ -307,8 +307,12 @@ test('人工在界面上带原因重放死信：预算恢复且重放留痕', as
 
   await loginAs(page)
   await openBusinessPage(page, '指令投递')
-  const outbox = page.locator('.outbox-section')
-  await outbox.getByRole('button', { name: `${system} · ${targetRef}`, exact: true }).click()
+  const section = page.locator('.outbox-section')
+  await expect(section.locator('dialog[open]')).toHaveCount(0)
+  await expect(section.getByLabel('重放原因')).toHaveCount(0)
+  await section.locator('.outbox-list').getByRole('button', { name: `${system} · ${targetRef}`, exact: true }).click()
+  const outbox = section.locator('dialog.record-drawer[open]')
+  await expect(outbox).toHaveCount(1)
   await expect(outbox.getByText('尝试 5 / 5')).toBeVisible()
 
   // An empty reason is refused in the UI, so the budget is never reset silently.
@@ -316,9 +320,21 @@ test('人工在界面上带原因重放死信：预算恢复且重放留痕', as
   await expect(outbox.getByRole('alert')).toContainText('重放必须填写原因')
   expect((await outboxMessage(qa.token, outboxId))?.status).toBe('DEAD_LETTER')
 
+  const beforeReplay = await outboxMessage(qa.token, outboxId)
+  expect(typeof beforeReplay?.created_at).toBe('string')
+  const draftKey = `qms.draft.v1:${qa.tenantId}:${qa.actorId}:outbox:${outboxId}:${beforeReplay?.created_at}:replay`
   await outbox.getByLabel('重放原因').fill('源系统恢复，人工重放')
+  await outbox.getByRole('button', { name: '保存草稿', exact: true }).click()
+  await expect.poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? 'null'), draftKey))
+    .toEqual({ value: { reason: '源系统恢复，人工重放' } })
+  await closeRecordDrawer(outbox)
+  await page.reload()
+  await expect(section.getByLabel('重放原因')).toHaveCount(0)
+  await section.locator('.outbox-list').getByRole('button', { name: `${system} · ${targetRef}`, exact: true }).click()
+  await expect(outbox.getByLabel('重放原因')).toHaveValue('源系统恢复，人工重放')
   await outbox.getByRole('button', { name: '人工重放' }).click()
   await expect(outbox.getByText('已重放：待发送 · 尝试 0 / 5')).toBeVisible()
+  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), draftKey)).toBeNull()
 
   const replayed = await outboxMessage(qa.token, outboxId)
   expect(replayed?.status).toBe('PENDING')
@@ -342,4 +358,7 @@ test('人工在界面上带原因重放死信：预算恢复且重放留痕', as
   const published = must(delivered, 200, 'deliver the replayed command')
   expect(published.status).toBe('PUBLISHED')
   expect(published.attempts).toBe(1)
+  await page.reload()
+  await expect(section.locator('dialog[open]')).toHaveCount(0)
+  await expect(section.locator('.outbox-list').getByRole('button', { name: `${system} · ${targetRef}`, exact: true })).toHaveCount(0)
 })

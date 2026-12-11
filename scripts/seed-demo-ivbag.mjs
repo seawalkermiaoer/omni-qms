@@ -67,9 +67,9 @@ const databaseIdentity = JSON.parse(readDatabase("SELECT json_build_object('id',
 await verifyDemoIdentity(BASE, databaseIdentity, SOURCE_A)
 
 const PEOPLE = {
-  qa: { email: 'qa@example.test', password: 'QaPass123!' },
-  director: { email: 'director@example.test', password: 'Director456!' },
-  operator: { email: 'operator@example.test', password: 'Operator789!' },
+  qa: { company_name: COMPANY.name, email: 'qa@example.test', password: 'QaPass123!' },
+  director: { company_name: COMPANY.name, email: 'director@example.test', password: 'Director456!' },
+  operator: { company_name: COMPANY.name, email: 'operator@example.test', password: 'Operator789!' },
 }
 
 const BOUNDARY = '2026-11-30T00:00:00Z'

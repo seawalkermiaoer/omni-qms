@@ -896,6 +896,39 @@ fn actual_str(state: &ActualState) -> &'static str {
 
 // ----------------------------------------------------------------------- CAPA
 
+#[derive(Debug, Deserialize, Default)]
+pub struct CapaListQuery {
+    pub event_id: Option<Uuid>,
+}
+
+/// `GET /api/v1/capas`
+pub async fn list_capas(
+    State(state): State<AppState>,
+    ctx: ReqCtx,
+    Query(query): Query<LimitQuery>,
+    Query(filter): Query<CapaListQuery>,
+) -> ApiResult<Response> {
+    let limit = query.resolved(200, 1000);
+    let mut tx = begin_tenant(state.pool(), ctx.tenant_id()).await?;
+    let rows = sqlx::query(
+        "SELECT * FROM capas
+          WHERE tenant_id = $1 AND ($2::uuid IS NULL OR event_id = $2)
+          ORDER BY created_at DESC, id DESC LIMIT $3",
+    )
+    .bind(ctx.tenant_id())
+    .bind(filter.event_id)
+    .bind(limit)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let items: Vec<Value> = rows.iter().map(capa_json).collect();
+    Ok(json_response(
+        StatusCode::OK,
+        json!({ "items": items, "total": items.len() }),
+    ))
+}
+
 /// `POST /api/v1/capas`
 pub async fn create_capa(
     State(state): State<AppState>,

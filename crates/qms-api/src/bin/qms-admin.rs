@@ -1,5 +1,5 @@
-//! `qms-admin` — prepares a database for the browser E2E suite and produces the
-//! backup and restore evidence the acceptance gates ask for.
+//! `qms-admin` — privileged tenant admission and credential maintenance, plus
+//! E2E preparation and backup/restore evidence for the acceptance gates.
 //!
 //! Commands:
 //!   qms-admin migrate [--database-url URL] [--create-database NAME]
@@ -10,8 +10,9 @@
 //!                     [--object-store-root DIR]
 //!
 //! `--database-url` defaults to `$QMS_ADMIN_DATABASE_URL`, then to
-//! `$QMS_DATABASE_URL`. The connection must be able to create the `qms_app`
-//! role and apply migrations, so it is normally the superuser URL.
+//! `$QMS_DATABASE_URL` for legacy maintenance only. Admission commands require
+//! an explicitly supplied privileged URL or `$QMS_ADMIN_DATABASE_URL`; they
+//! never fall back to the runtime URL or mutate database roles/configuration.
 //!
 //! `prepare` = `migrate` + `seed`. It is idempotent for `migrate`; `seed`
 //! refuses to run twice against the same database.
@@ -23,6 +24,7 @@
 //! database that already contains tables and re-checks the row counts after
 //! loading, so a restored environment can be shown to hold the same records.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::Arc;
@@ -31,6 +33,7 @@ use qms_api::config::ObjectStoreConfig;
 use qms_api::db::run_migrations;
 use qms_api::seed::{seed, SeedOptions};
 use qms_api::storage::{build_backend, ObjectBackend};
+use qms_api::tenant_admin::{self, CreateActor, CreateTenant};
 use qms_kernel::canonical::sm3_hex;
 use serde_json::{json, Value};
 use sqlx::postgres::PgPoolOptions;
@@ -62,7 +65,19 @@ const AGENT_TOKEN: &str = "test-agent-token-000000000001";
 const SOURCE_TOKEN: &str = "test-source-token-000000000001";
 
 fn usage() -> &'static str {
-    "usage: qms-admin <migrate|seed|prepare|backup|restore> [options]\n\
+    "usage: qms-admin <command> [options]\n\
+     \n\
+     maintenance: migrate | seed | prepare | backup | restore\n\
+     admission (separate privileged admin URL required):\n\
+       create-tenant --company-name NAME --tenant-code CODE --admin-email EMAIL --admin-name NAME\n\
+       create-actor --tenant-id ID --name NAME --email EMAIL --kind HUMAN|AGENT|SYSTEM\n\
+                    --max-gate G0|G1|G2|G3 --roles LIST --source-systems LIST\n\
+       set-tenant-status --tenant-id ID --status ACTIVE|SUSPENDED|ARCHIVED --reason TEXT\n\
+       issue-machine-token --tenant-id ID --actor-id ID --expires-in-seconds SECONDS\n\
+       revoke-machine-token --tenant-id ID --credential-id ID --reason TEXT\n\
+     LIST is comma-separated; an explicitly empty LIST grants no roles/source systems.\n\
+     Initial tenant admin is HUMAN, G0, TENANT_ADMIN only (no quality approval grant).\n\
+     AGENT ceiling is G1, SYSTEM ceiling is G2; machine TTL is 1..2592000 seconds.\n\
      \n\
      options:\n\
        --database-url URL       superuser connection (default $QMS_ADMIN_DATABASE_URL)\n\
@@ -73,7 +88,10 @@ fn usage() -> &'static str {
      \n\
      environment:\n\
        QMS_ADMIN_DATABASE_URL  superuser connection used to create the role and migrate\n\
-       QMS_DATABASE_URL        fallback when QMS_ADMIN_DATABASE_URL is not set\n\
+       QMS_DATABASE_URL        fallback for legacy maintenance only, never admission\n\
+       QMS_INITIAL_ADMIN_PASSWORD  initial HUMAN tenant-admin password (create-tenant)\n\
+       QMS_INITIAL_ACTOR_PASSWORD  HUMAN password (create-actor only)\n\
+       QMS_MACHINE_TOKEN       operator-injected random secret >=32 chars (never printed)\n\
        QMS_OBJECT_STORE_ROOT   object store root when --object-store-root is not passed\n\
        QMS_PG_BIN              directory that holds pg_dump and psql\n"
 }
@@ -85,6 +103,7 @@ struct Args {
     output: Option<String>,
     backup: Option<String>,
     object_store_root: Option<String>,
+    admission: BTreeMap<String, String>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -94,6 +113,7 @@ fn parse_args() -> Result<Args, String> {
     let mut output: Option<String> = None;
     let mut backup: Option<String> = None;
     let mut object_store_root: Option<String> = None;
+    let mut admission = BTreeMap::new();
 
     let mut iterator = std::env::args().skip(1);
     while let Some(argument) = iterator.next() {
@@ -134,12 +154,38 @@ fn parse_args() -> Result<Args, String> {
                         .ok_or_else(|| "--object-store-root needs a value".to_string())?,
                 );
             }
+            flag @ ("--company-name"
+            | "--tenant-code"
+            | "--admin-email"
+            | "--admin-name"
+            | "--tenant-id"
+            | "--name"
+            | "--email"
+            | "--kind"
+            | "--max-gate"
+            | "--roles"
+            | "--source-systems"
+            | "--status"
+            | "--reason"
+            | "--actor-id"
+            | "--credential-id"
+            | "--expires-in-seconds") => {
+                let value = iterator
+                    .next()
+                    .ok_or_else(|| format!("{flag} needs a value"))?;
+                if admission.insert(flag.to_string(), value).is_some() {
+                    return Err(format!("{flag} may only be passed once"));
+                }
+            }
             other if other.starts_with('-') => {
-                return Err(format!("unknown flag {other}"));
+                // Do not echo an accidental --password=SECRET or --token=SECRET.
+                return Err(
+                    "unknown flag; passwords/tokens are accepted only from environment".to_string(),
+                );
             }
             other => {
                 if command.is_some() {
-                    return Err(format!("unexpected argument {other}"));
+                    return Err("unexpected positional argument".to_string());
                 }
                 command = Some(other.to_string());
             }
@@ -154,18 +200,224 @@ fn parse_args() -> Result<Args, String> {
         output,
         backup,
         object_store_root,
+        admission,
     })
+}
+
+fn is_admission_command(command: &str) -> bool {
+    matches!(
+        command,
+        "create-tenant"
+            | "create-actor"
+            | "set-tenant-status"
+            | "issue-machine-token"
+            | "revoke-machine-token"
+    )
 }
 
 fn resolve_url(args: &Args) -> Result<String, String> {
     args.database_url
         .clone()
         .or_else(|| std::env::var("QMS_ADMIN_DATABASE_URL").ok())
-        .or_else(|| std::env::var("QMS_DATABASE_URL").ok())
+        .or_else(|| {
+            if is_admission_command(&args.command) {
+                None
+            } else {
+                std::env::var("QMS_DATABASE_URL").ok()
+            }
+        })
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| {
             "no database url: pass --database-url or set QMS_ADMIN_DATABASE_URL".to_string()
         })
+}
+
+fn validate_command_options(args: &Args) -> Result<(), String> {
+    let expected: &[&str] = match args.command.as_str() {
+        "create-tenant" => &[
+            "--company-name",
+            "--tenant-code",
+            "--admin-email",
+            "--admin-name",
+        ],
+        "create-actor" => &[
+            "--tenant-id",
+            "--name",
+            "--email",
+            "--kind",
+            "--max-gate",
+            "--roles",
+            "--source-systems",
+        ],
+        "set-tenant-status" => &["--tenant-id", "--status", "--reason"],
+        "issue-machine-token" => &["--tenant-id", "--actor-id", "--expires-in-seconds"],
+        "revoke-machine-token" => &["--tenant-id", "--credential-id", "--reason"],
+        "migrate" | "seed" | "prepare" | "backup" | "restore" => {
+            if !args.admission.is_empty() {
+                return Err("admission flags cannot be used with maintenance commands".to_string());
+            }
+            return Ok(());
+        }
+        _ => return Err("unknown command".to_string()),
+    };
+    if args.create_database.is_some()
+        || args.output.is_some()
+        || args.backup.is_some()
+        || args.object_store_root.is_some()
+    {
+        return Err(
+            "admission commands cannot use database creation, backup or object store flags"
+                .to_string(),
+        );
+    }
+    for flag in args.admission.keys() {
+        if !expected.contains(&flag.as_str()) {
+            return Err(format!("{flag} is not valid for this command"));
+        }
+    }
+    for flag in expected {
+        required(args, flag)?;
+    }
+    Ok(())
+}
+
+fn required<'a>(args: &'a Args, flag: &str) -> Result<&'a str, String> {
+    args.admission
+        .get(flag)
+        .map(String::as_str)
+        .ok_or_else(|| format!("{flag} is required"))
+}
+
+fn uuid_argument(args: &Args, flag: &str) -> Result<Uuid, String> {
+    Uuid::parse_str(required(args, flag)?).map_err(|_| format!("{flag} must be a UUID"))
+}
+
+fn environment_secret(name: &str) -> Result<String, String> {
+    std::env::var(name)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| format!("{name} must be supplied through the environment"))
+}
+
+fn comma_list(value: &str, flag: &str) -> Result<Vec<String>, String> {
+    if value.is_empty() {
+        return Ok(Vec::new());
+    }
+    value
+        .split(',')
+        .map(|entry| {
+            let entry = entry.trim();
+            if entry.is_empty() {
+                Err(format!("{flag} contains a blank entry"))
+            } else {
+                Ok(entry.to_string())
+            }
+        })
+        .collect()
+}
+
+async fn admission_command(args: &Args, url: &str) -> Result<(), String> {
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect(url)
+        .await
+        // A connection error must not echo the URL or its credentials.
+        .map_err(|_| "could not connect to the privileged administration database".to_string())?;
+    let result = async {
+        match args.command.as_str() {
+            "create-tenant" => {
+                let password = environment_secret("QMS_INITIAL_ADMIN_PASSWORD")?;
+                let created = tenant_admin::create_tenant(
+                    &pool,
+                    CreateTenant {
+                        company_name: required(args, "--company-name")?,
+                        tenant_code: required(args, "--tenant-code")?,
+                        admin_email: required(args, "--admin-email")?,
+                        admin_name: required(args, "--admin-name")?,
+                        password: &password,
+                    },
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+                println!(
+                    "created tenant {} with HUMAN G0 TENANT_ADMIN {}",
+                    created.tenant_id, created.admin_actor_id
+                );
+            }
+            "create-actor" => {
+                let kind = required(args, "--kind")?;
+                let password = if kind == "HUMAN" {
+                    Some(environment_secret("QMS_INITIAL_ACTOR_PASSWORD")?)
+                } else {
+                    None
+                };
+                let roles = comma_list(required(args, "--roles")?, "--roles")?;
+                let source_systems =
+                    comma_list(required(args, "--source-systems")?, "--source-systems")?;
+                let actor = tenant_admin::create_actor(
+                    &pool,
+                    CreateActor {
+                        tenant_id: uuid_argument(args, "--tenant-id")?,
+                        name: required(args, "--name")?,
+                        email: required(args, "--email")?,
+                        kind,
+                        max_gate: required(args, "--max-gate")?,
+                        roles: &roles,
+                        source_systems: &source_systems,
+                        password: password.as_deref(),
+                    },
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+                println!("created actor {actor}");
+            }
+            "set-tenant-status" => {
+                let tenant = uuid_argument(args, "--tenant-id")?;
+                tenant_admin::set_tenant_status(
+                    &pool,
+                    tenant,
+                    required(args, "--status")?,
+                    required(args, "--reason")?,
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+                println!("tenant {tenant} status updated; data retained");
+            }
+            "issue-machine-token" => {
+                let token = environment_secret("QMS_MACHINE_TOKEN")?;
+                let seconds = required(args, "--expires-in-seconds")?
+                    .parse::<i64>()
+                    .map_err(|_| "--expires-in-seconds must be a positive integer".to_string())?;
+                let credential = tenant_admin::issue_machine_token(
+                    &pool,
+                    uuid_argument(args, "--tenant-id")?,
+                    uuid_argument(args, "--actor-id")?,
+                    seconds,
+                    &token,
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+                println!("issued machine credential {credential}; raw token not printed");
+            }
+            "revoke-machine-token" => {
+                let credential = uuid_argument(args, "--credential-id")?;
+                tenant_admin::revoke_machine_token(
+                    &pool,
+                    uuid_argument(args, "--tenant-id")?,
+                    credential,
+                    required(args, "--reason")?,
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+                println!("revoked machine credential {credential}");
+            }
+            _ => return Err("unknown admission command".to_string()),
+        }
+        Ok(())
+    }
+    .await;
+    pool.close().await;
+    result
 }
 
 fn with_database(base: &str, database: &str) -> Result<String, String> {
@@ -746,6 +998,11 @@ async fn main() -> ExitCode {
         }
     };
 
+    if let Err(message) = validate_command_options(&args) {
+        eprintln!("qms-admin: {message}\n\n{}", usage());
+        return ExitCode::from(2);
+    }
+
     let base = match resolve_url(&args) {
         Ok(base) => base,
         Err(message) => {
@@ -755,6 +1012,7 @@ async fn main() -> ExitCode {
     };
 
     let result = match args.command.as_str() {
+        command if is_admission_command(command) => admission_command(&args, &base).await,
         "migrate" => {
             if let Some(name) = &args.create_database {
                 if let Err(error) = create_database(&base, name).await {

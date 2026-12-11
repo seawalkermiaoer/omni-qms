@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { DraftActions } from '@/shared/components/DraftActions'
+import { useDraftState } from '@/shared/lib/useDraftState'
 import { useTranslation } from '@/shared/i18n'
 import {
   EvidenceRefRows,
@@ -10,24 +12,30 @@ import type { CapaPlanInput } from '@/shared/types'
 
 export interface CapaPlanFormProps {
   eventId: string | null
-  onSubmit: (input: CapaPlanInput) => void
+  onSubmit: (input: CapaPlanInput) => void | Promise<void>
+  busy?: boolean
 }
 
-export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
-  const { t } = useTranslation()
-  const [title, setTitle] = useState('')
-  const [rootCause, setRootCause] = useState('')
-  const [criteria, setCriteria] = useState('')
-  const [metric, setMetric] = useState('')
-  const [windowStart, setWindowStart] = useState('')
-  const [windowEnd, setWindowEnd] = useState('')
-  const [ownerActorId, setOwnerActorId] = useState('')
-  const [reviewerActorId, setReviewerActorId] = useState('')
-  const [dueDate, setDueDate] = useState('')
-  const [evidence, setEvidence] = useState<EvidenceDraft[]>([emptyEvidenceDraft()])
-  const [errors, setErrors] = useState<string[]>([])
+const initialValues = {
+  title: '', rootCause: '', criteria: '', metric: '', windowStart: '', windowEnd: '',
+  ownerActorId: '', reviewerActorId: '', dueDate: '',
+  evidence: [emptyEvidenceDraft()] as EvidenceDraft[],
+}
 
-  const handleSubmit = () => {
+export function CapaPlanForm({ eventId, onSubmit, busy = false }: CapaPlanFormProps) {
+  const { t } = useTranslation()
+  const [values, setValues, draft] = useDraftState(`capa:plan:${eventId ?? 'unlinked'}:new:v1`, initialValues)
+  const { title, rootCause, criteria, metric, windowStart, windowEnd, ownerActorId,
+    reviewerActorId, dueDate, evidence } = values
+  const update = <K extends keyof typeof values>(key: K, value: typeof values[K]) =>
+    setValues((current) => ({ ...current, [key]: value }))
+  const [errors, setErrors] = useState<string[]>([])
+  const [submitting, setSubmitting] = useState(false)
+  const pending = useRef(false)
+  const disabled = busy || submitting
+
+  const handleSubmit = async () => {
+    if (busy || pending.current) return
     const nextErrors: string[] = []
     if (title.trim() === '') nextErrors.push('capa.validation.title')
     if (rootCause.trim() === '') nextErrors.push('capa.validation.rootCause')
@@ -53,23 +61,33 @@ export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
     setErrors(nextErrors)
     if (nextErrors.length > 0 || rootCauseEvidence === null) return
 
-    onSubmit({
-      eventId,
-      title: title.trim(),
-      rootCause: rootCause.trim(),
-      rootCauseEvidence,
-      criteria: criteria.trim(),
-      metric: metric.trim(),
-      observationWindowStart: windowStart.trim(),
-      observationWindowEnd: windowEnd.trim(),
-      ownerActorId: ownerActorId.trim(),
-      reviewerActorId: reviewerActorId.trim(),
-      dueDate: dueDate.trim(),
-    })
+    pending.current = true
+    setSubmitting(true)
+    try {
+      await onSubmit({
+        eventId,
+        title: title.trim(),
+        rootCause: rootCause.trim(),
+        rootCauseEvidence,
+        criteria: criteria.trim(),
+        metric: metric.trim(),
+        observationWindowStart: windowStart.trim(),
+        observationWindowEnd: windowEnd.trim(),
+        ownerActorId: ownerActorId.trim(),
+        reviewerActorId: reviewerActorId.trim(),
+        dueDate: dueDate.trim(),
+      })
+      draft.clear()
+    } catch {
+      // The section renders the server error; retain the draft for retry.
+    } finally {
+      pending.current = false
+      setSubmitting(false)
+    }
   }
 
   return (
-    <section className="capa-plan-form">
+    <section className="capa-plan-form" data-draft-form>
       <h3>{t('capa.newPlan')}</h3>
 
       {errors.length > 0 && (
@@ -82,12 +100,13 @@ export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
         </div>
       )}
 
+      <fieldset disabled={disabled}>
       <label htmlFor="capa-title">{t('capa.title')}</label>
       <input
         id="capa-title"
         type="text"
         value={title}
-        onChange={(event) => setTitle(event.target.value)}
+        onChange={(event) => update('title', event.target.value)}
       />
 
       <label htmlFor="capa-root-cause">{t('capa.rootCause')}</label>
@@ -95,7 +114,7 @@ export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
         id="capa-root-cause"
         type="text"
         value={rootCause}
-        onChange={(event) => setRootCause(event.target.value)}
+        onChange={(event) => update('rootCause', event.target.value)}
       />
 
       <label htmlFor="capa-criteria">{t('capa.criteria')}</label>
@@ -103,7 +122,7 @@ export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
         id="capa-criteria"
         type="text"
         value={criteria}
-        onChange={(event) => setCriteria(event.target.value)}
+        onChange={(event) => update('criteria', event.target.value)}
       />
 
       <label htmlFor="capa-metric">{t('capa.metric')}</label>
@@ -111,7 +130,7 @@ export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
         id="capa-metric"
         type="text"
         value={metric}
-        onChange={(event) => setMetric(event.target.value)}
+        onChange={(event) => update('metric', event.target.value)}
       />
 
       <label htmlFor="capa-window-start">{t('capa.windowStart')}</label>
@@ -119,7 +138,7 @@ export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
         id="capa-window-start"
         type="text"
         value={windowStart}
-        onChange={(event) => setWindowStart(event.target.value)}
+        onChange={(event) => update('windowStart', event.target.value)}
       />
 
       <label htmlFor="capa-window-end">{t('capa.windowEnd')}</label>
@@ -127,7 +146,7 @@ export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
         id="capa-window-end"
         type="text"
         value={windowEnd}
-        onChange={(event) => setWindowEnd(event.target.value)}
+        onChange={(event) => update('windowEnd', event.target.value)}
       />
 
       <label htmlFor="capa-owner">{t('capa.owner')}</label>
@@ -135,7 +154,7 @@ export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
         id="capa-owner"
         type="text"
         value={ownerActorId}
-        onChange={(event) => setOwnerActorId(event.target.value)}
+        onChange={(event) => update('ownerActorId', event.target.value)}
       />
 
       <label htmlFor="capa-reviewer">{t('capa.reviewer')}</label>
@@ -143,7 +162,7 @@ export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
         id="capa-reviewer"
         type="text"
         value={reviewerActorId}
-        onChange={(event) => setReviewerActorId(event.target.value)}
+        onChange={(event) => update('reviewerActorId', event.target.value)}
       />
 
       <label htmlFor="capa-due-date">{t('capa.dueDate')}</label>
@@ -151,15 +170,17 @@ export function CapaPlanForm({ eventId, onSubmit }: CapaPlanFormProps) {
         id="capa-due-date"
         type="text"
         value={dueDate}
-        onChange={(event) => setDueDate(event.target.value)}
+        onChange={(event) => update('dueDate', event.target.value)}
       />
 
       <h4>{t('capa.rootCauseEvidence')}</h4>
-      <EvidenceRefRows labelPrefix={t('capa.rootCauseEvidence')} rows={evidence} onChange={setEvidence} />
+      <EvidenceRefRows labelPrefix={t('capa.rootCauseEvidence')} rows={evidence} onChange={(rows) => update('evidence', rows)} />
 
-      <button type="button" onClick={handleSubmit}>
+      <button type="button" disabled={disabled} onClick={handleSubmit}>
         {t('capa.submitPlan')}
       </button>
+      </fieldset>
+      <DraftActions draft={draft} busy={disabled} />
     </section>
   )
 }

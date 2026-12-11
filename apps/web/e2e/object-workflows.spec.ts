@@ -13,7 +13,7 @@ import {
   transitionObjectRecord,
   uniqueRef,
 } from './support/api'
-import { loginAs, openBusinessPage } from './support/ui'
+import { addRecord, closeRecordDrawer, loginAs, openBusinessPage } from './support/ui'
 
 /**
  * Object workflow acceptance: the registry-driven base objects.
@@ -80,9 +80,12 @@ test('变更控制：培训守卫拦截发布，合格后以 RELEASE 签署生�
 
   await loginAs(page)
   await openType(page, 'ChangeControl')
+  await expect(objects(page).locator('.object-create, .object-record-detail')).toHaveCount(0)
+  await addRecord(objects(page))
   await objects(page).getByLabel('标题', { exact: true }).fill(title)
   await objects(page).getByLabel('变更类型', { exact: true }).fill('PROCESS')
   await objects(page).getByRole('button', { name: '创建记录' }).click()
+  await expect(objects(page).locator('dialog.record-drawer[open]')).toHaveCount(0)
 
   await openRecord(page, 'ChangeControl', title)
   await expect(objects(page).getByText(/^状态 草稿 · 版本 1$/)).toBeVisible()
@@ -111,7 +114,7 @@ test('变更控制：培训守卫拦截发布，合格后以 RELEASE 签署生�
   await objects(page).getByRole('button', { name: '签署并流转到有效', exact: true }).click()
   await objects(page).getByLabel('签名密码').fill(QA.password)
   await objects(page).getByRole('button', { name: '确认签署' }).click()
-  await expect(objects(page).getByRole('alert')).toContainText('TRAINING_INCOMPLETE')
+  await expect(objects(page).locator('dialog[open]').getByRole('alert')).toContainText('TRAINING_INCOMPLETE')
   await expect(objects(page).getByText(/^状态 已批准 · 版本 4$/)).toBeVisible()
 
   // 来源系统完成培训：没有考核证据同样被拒
@@ -147,7 +150,7 @@ test('变更控制：培训守卫拦截发布，合格后以 RELEASE 签署生�
   await objects(page).getByLabel('签名密码').fill(QA.password)
   await objects(page).getByRole('button', { name: '确认签署' }).click()
   await expect(objects(page).getByText(/^状态 有效 · 版本 5$/)).toBeVisible()
-  await expect(objects(page).getByRole('alert')).toHaveCount(0)
+  await expect(objects(page).locator('dialog[open]').getByRole('alert')).toHaveCount(0)
 
   const signatures = objects(page).getByRole('list', { name: '签名记录' })
   await expect(signatures).toContainText('批准')
@@ -164,12 +167,15 @@ test('变更控制：培训守卫拦截发布，合格后以 RELEASE 签署生�
   )
   expect(signed.length).toBe(2)
 
-  // Translate UI chrome, never persisted Chinese business data or raw JSON.
+  // The locale control is outside the native modal; close then reopen the same record.
+  await closeRecordDrawer(objects(page).locator('dialog.record-drawer[open]'))
   await page.getByRole('combobox', { name: '语言', exact: true }).selectOption('en')
   await expect(page.locator('html')).toHaveAttribute('lang', 'en')
-  await expect(objects(page).getByRole('heading', { name: title, exact: true })).toBeVisible()
-  await expect(objects(page).getByRole('navigation', { name: 'Record list: Change control', exact: true })
-    .getByRole('button', { name: title, exact: true })).toBeVisible()
+  const englishRecord = objects(page).getByRole('navigation', { name: 'Record list: Change control', exact: true })
+    .getByRole('button', { name: title, exact: true })
+  await expect(englishRecord).toBeVisible()
+  await englishRecord.click()
+  await expect(objects(page).locator('dialog.record-drawer[open]').getByRole('heading', { name: title, exact: true })).toBeVisible()
   await expect(objects(page).locator('.object-record-payload')).toContainText(title)
   await expect(objects(page).locator('.object-record-payload')).toContainText('"change_type": "PROCESS"')
   await expect(objects(page).getByText('Status Effective · Version 5', { exact: true })).toBeVisible()
@@ -184,10 +190,12 @@ test('风险接受：没有理由被拒，补齐理由后以 APPROVAL 签署接�
 
   await loginAs(page)
   await openType(page, 'RiskItem')
+  await addRecord(objects(page))
   await objects(page).getByLabel('标题', { exact: true }).fill(title)
   await objects(page).getByLabel('类别', { exact: true }).fill('PROCESS')
   await objects(page).getByLabel('严重程度', { exact: true }).fill('MAJOR')
   await objects(page).getByRole('button', { name: '创建记录' }).click()
+  await expect(objects(page).locator('dialog.record-drawer[open]')).toHaveCount(0)
 
   await openRecord(page, 'RiskItem', title)
   await expect(objects(page).getByText(/^状态 已识别 · 版本 1$/)).toBeVisible()
@@ -199,7 +207,7 @@ test('风险接受：没有理由被拒，补齐理由后以 APPROVAL 签署接�
   await objects(page).getByRole('button', { name: '签署并流转到已接受', exact: true }).click()
   await objects(page).getByLabel('签名密码').fill(QA.password)
   await objects(page).getByRole('button', { name: '确认签署' }).click()
-  await expect(objects(page).getByRole('alert')).toContainText('RISK_ACCEPTANCE_REASON_REQUIRED')
+  await expect(objects(page).locator('dialog[open]').getByRole('alert')).toContainText('RISK_ACCEPTANCE_REASON_REQUIRED')
   await expect(objects(page).getByText(/^状态 已评估 · 版本 2$/)).toBeVisible()
 
   await objects(page)
@@ -217,7 +225,8 @@ test('来源系统主账不允许人工新建，智能体不能写对象记录',
   await loginAs(page)
   await openType(page, 'TrainingRecord')
   await expect(objects(page).getByText(/来源系统主账：只能由来源系统写入/)).toBeVisible()
-  await expect(objects(page).getByRole('button', { name: '创建记录' })).toHaveCount(0)
+  await expect(objects(page).getByRole('button', { name: /^(新增记录|创建记录)$/ })).toHaveCount(0)
+  await expect(objects(page).locator('dialog, .object-create')).toHaveCount(0)
 
   const human = await call('POST', '/api/v1/objects/TrainingRecord/records', {
     token: qa.token,

@@ -17,6 +17,54 @@ import {
 } from './support/api'
 import { loginAs, openEvent } from './support/ui'
 
+for (const language of ['zh-CN', 'en'] as const) {
+  test(`企业名称为必填，错误企业不能创建会话（${language}）`, async ({ page }) => {
+    await page.goto('/')
+    await page.getByRole('combobox', { name: /^(语言|Language)$/ }).selectOption(language)
+    const companyLabel = language === 'en' ? 'Company name' : '企业名称'
+    const company = page.getByLabel(companyLabel, { exact: true })
+    const submit = page.getByRole('button', { name: language === 'en' ? 'Sign in to quality workbench' : '登录质量工作台' })
+    await expect(company).toHaveValue('')
+    await expect(company).toHaveAttribute('autocomplete', 'organization')
+    await page.getByLabel(language === 'en' ? 'Email' : '邮箱', { exact: true }).fill(QA.email)
+    await page.getByLabel(language === 'en' ? 'Password' : '密码', { exact: true }).fill(QA.password)
+
+    const loginRequests: string[] = []
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === '/api/v1/auth/login') loginRequests.push(request.url())
+    })
+    for (const blank of ['', '   ']) {
+      await company.fill(blank)
+      await submit.click()
+      await expect(company).toHaveAttribute('aria-invalid', 'true')
+      await expect(page.getByRole('alert')).toHaveText(language === 'en' ? 'Enter your company name' : '请输入企业名称')
+    }
+    expect(loginRequests).toHaveLength(0)
+
+    const wrongCompany = uniqueRef('E2E nonexistent company')
+    await company.fill(wrongCompany)
+    const rejected = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/auth/login')
+    await submit.click()
+    const response = await rejected
+    expect(response.status()).toBe(401)
+    expect(errorCode(await response.json())).toBe('INVALID_CREDENTIALS')
+    await expect(page.getByRole('alert')).toContainText(language === 'en'
+      ? 'Incorrect company name, email or password' : '企业名称、邮箱或密码不正确')
+    await expect(company).toHaveValue(wrongCompany)
+    await expect(submit).toBeEnabled()
+    expect(await page.evaluate(() => sessionStorage.getItem('qms.session.token') === null)).toBe(true)
+    await expect(page.getByRole('button', { name: /^(退出登录|Sign out)$/ })).toHaveCount(0)
+
+    await company.fill(`  ${QA.company_name}  `)
+    const accepted = page.waitForResponse((result) => new URL(result.url()).pathname === '/api/v1/auth/login')
+    await submit.click()
+    const success = await accepted
+    expect(success.status()).toBe(200)
+    expect(success.request().postDataJSON().company_name).toBe(QA.company_name.trim())
+    await expect(page.getByRole('button', { name: /^(退出登录|Sign out)$/ })).toBeVisible()
+  })
+}
+
 test('写入契约：幂等键、If-Match、修改原因与 dry_run', async () => {
   const qa = await loginApi(QA)
   const document = await findEffectiveDocument(qa.token)
@@ -192,8 +240,29 @@ test('身份只能来自服务端会话：请求头不得切换租户，跨租�
   const items = must(tenantBEvents, 200, 'tenant B event list').items
   expect(items.some((item) => item.id === eventId)).toBe(false)
 
+  const firstActorResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/auth/me')
+  await loginAs(page, { ...QA, company_name: `  ${QA.company_name}  `, email: `  ${QA.email}  ` })
+  expect((await (await firstActorResponse).json()).actor.tenant_id).toBe(qa.tenantId)
+  await expect(page.locator('.event-list').getByRole('button', { name: String(draft.title), exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: '退出登录' }).click()
+  await expect(page.getByLabel('企业名称', { exact: true })).toHaveValue('')
+  expect(await page.evaluate(() => sessionStorage.getItem('qms.session.token') === null)).toBe(true)
+  const secondActorResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/auth/me')
+  const secondEventsResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/events')
   await loginAs(page, TENANT_B_QA)
-  await expect(page.getByRole('button', { name: String(draft.title), exact: true })).toHaveCount(0)
+  expect((await (await secondActorResponse).json()).actor.tenant_id).toBe(tenantB.tenantId)
+  const browserTenantBEvents = await (await secondEventsResponse).json()
+  expect(browserTenantBEvents.items.some((item: { id: string }) => item.id === eventId)).toBe(false)
+  await expect(page.locator('.event-list')).toBeAttached()
+  await expect(page.locator('.event-list').getByRole('button', { name: String(draft.title), exact: true })).toHaveCount(0)
+  const browserTenantBToken = await page.evaluate(() => sessionStorage.getItem('qms.session.token'))
+  if (!browserTenantBToken) throw new Error('Tenant B browser session was not persisted')
+  expect((await call('GET', `/api/v1/events/${eventId}`, { token: browserTenantBToken })).status).toBe(404)
+
+  await page.getByRole('button', { name: '退出登录' }).click()
+  await loginAs(page)
+  await expect(page.locator('.event-list').getByRole('button', { name: String(draft.title), exact: true })).toBeVisible()
 })
 
 test('UI 修订必须填写修改原因且服务端版本随之推进', async ({ page }) => {

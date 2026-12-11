@@ -143,6 +143,8 @@ export const capaWireSchema = z.looseObject({
   due_date: z.string().nullish(),
 })
 
+export const capaListWireSchema = z.looseObject({ items: z.array(capaWireSchema) })
+
 export const effectivenessWireSchema = z.looseObject({
   status: z.enum(['EFFECTIVE', 'REOPENED']),
   reopen: z.boolean().optional(),

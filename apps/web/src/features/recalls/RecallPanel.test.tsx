@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { formatDateTime, i18n } from '@/shared/i18n'
 import userEvent from '@testing-library/user-event'
 import { RecallPanel } from '@/features/recalls/RecallPanel'
+import { RecordDrawer } from '@/shared/components/RecordDrawer'
 import type { RecallCase } from '@/shared/types'
 
 const recall: RecallCase = {
@@ -19,6 +20,80 @@ async function fillRow(index: number, lotRef: string, quantity: string, category
 }
 
 describe('召回数量平衡', () => {
+  it('正式提交数量成功后直接关闭，不误报未保存修改', async () => {
+    const close = vi.fn()
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    render(<RecordDrawer open onClose={close} title="召回"><RecallPanel recall={recall} onSubmitQuantities={onSubmit} /></RecordDrawer>)
+    await userEvent.type(screen.getByLabelText('受影响数量'), '5')
+    await fillRow(1, 'LOT-A', '5', 'DISPOSED')
+    await userEvent.click(screen.getByRole('button', { name: '提交数量核对' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '提交数量核对' })).toBeEnabled())
+    expect(onSubmit).toHaveBeenCalledOnce()
+    await userEvent.click(screen.getByRole('button', { name: '关闭抽屉' }))
+    expect(close).toHaveBeenCalledOnce()
+    expect(screen.queryByText(/有未保存的修改/)).not.toBeInTheDocument()
+  })
+
+  it('saves incomplete allocations and every quantity field, isolated by recall record', async () => {
+    const onSubmit = vi.fn()
+    const first = render(<RecallPanel recall={recall} onSubmitQuantities={onSubmit} />)
+    await userEvent.clear(screen.getByLabelText('单位'))
+    await userEvent.type(screen.getByLabelText('单位'), '件')
+    await fillRow(1, 'LOT-A', '5', 'DISPOSED')
+    await userEvent.click(screen.getByRole('button', { name: '新增批号' }))
+    await userEvent.type(screen.getByLabelText('批号 2'), 'LOT-incomplete')
+    await userEvent.type(screen.getByLabelText('差异说明'), '待核对')
+    await userEvent.type(screen.getByLabelText('具名责任人'), 'owner-1')
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('records.saveDraft') }))
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    first.unmount()
+    const other = render(<RecallPanel recall={{ ...recall, id: 'recall-2' }} onSubmitQuantities={onSubmit} />)
+    expect(screen.getByLabelText('单位')).toHaveValue('kg')
+    expect(screen.getByLabelText('批号 1')).toHaveValue('')
+    other.unmount()
+    render(<RecallPanel recall={recall} onSubmitQuantities={onSubmit} />)
+    expect(screen.getByLabelText('受影响数量')).toHaveValue(null)
+    expect(screen.getByLabelText('单位')).toHaveValue('件')
+    expect(screen.getByLabelText('批号 1')).toHaveValue('LOT-A')
+    expect(screen.getByLabelText('数量 1')).toHaveValue(5)
+    expect(screen.getByLabelText('去向 1')).toHaveValue('DISPOSED')
+    expect(screen.getByLabelText('批号 2')).toHaveValue('LOT-incomplete')
+    expect(screen.getByLabelText('数量 2')).toHaveValue(null)
+    expect(screen.getByLabelText('差异说明')).toHaveValue('待核对')
+    expect(screen.getByLabelText('具名责任人')).toHaveValue('owner-1')
+    await userEvent.click(screen.getByRole('button', { name: '提交数量核对' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('召回数量必须为非负整数')
+    expect(screen.getByRole('button', { name: i18n.t('records.deleteDraft') })).toBeInTheDocument()
+  })
+
+  it('retains rejected quantities and only clears the draft when the pending request succeeds', async () => {
+    let finish!: () => void
+    const onSubmit = vi.fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error('RECALL_BALANCE_NOT_MET'))
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve }))
+    const first = render(<RecallPanel recall={recall} onSubmitQuantities={onSubmit} />)
+    await userEvent.type(screen.getByLabelText('受影响数量'), '5')
+    await fillRow(1, 'LOT-A', '5', 'DISPOSED')
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('records.saveDraft') }))
+    await userEvent.click(screen.getByRole('button', { name: '提交数量核对' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    first.unmount()
+    const restored = render(<RecallPanel recall={recall} onSubmitQuantities={onSubmit} />)
+    expect(screen.getByLabelText('受影响数量')).toHaveValue(5)
+    await userEvent.click(screen.getByRole('button', { name: '提交数量核对' }))
+    expect(screen.getByRole('button', { name: '提交数量核对' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: i18n.t('records.saveDraft') })).toBeDisabled()
+    expect(screen.getByLabelText('批号 1')).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: '提交数量核对' }))
+    expect(onSubmit).toHaveBeenCalledTimes(2)
+    await act(async () => { finish() })
+    expect(screen.queryByRole('button', { name: i18n.t('records.deleteDraft') })).not.toBeInTheDocument()
+    restored.unmount()
+    render(<RecallPanel recall={recall} onSubmitQuantities={onSubmit} />)
+    expect(screen.getByLabelText('受影响数量')).toHaveValue(null)
+    expect(screen.getByLabelText('批号 1')).toHaveValue('')
+  })
   it('switches existing validation and row labels and retains enum payloads', async () => {
     const onSubmit = vi.fn()
     render(<RecallPanel recall={recall} onSubmitQuantities={onSubmit} asOf="2026-12-05T01:00:00Z" />)

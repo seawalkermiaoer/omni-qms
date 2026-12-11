@@ -15,6 +15,7 @@ pub mod routes;
 pub mod seed;
 pub mod state;
 pub mod storage;
+pub mod tenant_admin;
 
 use axum::routing::{get, post, put};
 use axum::Router;
@@ -123,7 +124,10 @@ pub fn build_router(state: AppState) -> Router {
             "/containment-actions/{id}/manual-fallback",
             post(quality::manual_fallback),
         )
-        .route("/capas", post(quality::create_capa))
+        .route(
+            "/capas",
+            post(quality::create_capa).get(quality::list_capas),
+        )
         .route(
             "/capas/{id}/effectiveness",
             post(quality::capa_effectiveness),

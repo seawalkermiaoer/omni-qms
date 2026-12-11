@@ -13,7 +13,9 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use common::*;
-use qms_api::outbox_worker::{claim_next, run_once, Endpoint, WorkerConfig};
+use qms_api::outbox_worker::{
+    claim_next, run_fleet_once, run_once, Endpoint, WorkerConfig, WorkerFleet,
+};
 use serde_json::{json, Value};
 use sqlx::{Executor, Row};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -618,4 +620,196 @@ async fn hold_command_id(app: &TestApp) -> String {
     .await
     .expect("the command row");
     row.get::<uuid::Uuid, _>("id").to_string()
+}
+
+#[tokio::test]
+async fn fleet_routes_each_tenants_commands_to_its_own_endpoint() {
+    let app = create_app().await;
+    let server_a = stub(200, r#"{"accepted":true}"#, false).await;
+    let server_b = stub(200, r#"{"accepted":true}"#, false).await;
+    let id_a = uuid::Uuid::new_v4();
+    let id_b = uuid::Uuid::new_v4();
+    for (id, tenant) in [(id_a, TENANT_A), (id_b, TENANT_B)] {
+        sqlx::query("INSERT INTO outbox_messages (id, tenant_id, cloudevent) VALUES ($1, $2, $3)")
+            .bind(id).bind(tenant)
+            .bind(json!({"id": id.to_string(), "data": {"tenant_id": tenant.to_string(), "target_source_system": "WMS"}}))
+            .execute(&app.admin_pool).await.unwrap();
+    }
+    let fleet = WorkerFleet::from_json(&json!([
+        {"tenant_id": TENANT_A, "endpoints": {"WMS": {"url": format!("{}/commands", server_a.base_url)}}},
+        {"tenant_id": TENANT_B, "endpoints": {"WMS": {"url": format!("{}/commands", server_b.base_url)}}}
+    ]).to_string()).unwrap();
+    let reports = run_fleet_once(&app.app_pool, &fleet).await;
+    assert_eq!(reports.len(), 2);
+    assert_eq!(reports[0].1.as_ref().unwrap().delivered, 1);
+    assert_eq!(reports[1].1.as_ref().unwrap().delivered, 1);
+    assert!(server_a.last().contains(&id_a.to_string()));
+    assert!(!server_a.last().contains(&id_b.to_string()));
+    assert!(server_b.last().contains(&id_b.to_string()));
+    assert!(!server_b.last().contains(&id_a.to_string()));
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn fleet_continues_other_tenants_when_one_is_paused() {
+    let app = create_app().await;
+    let server = stub(200, r#"{"accepted":true}"#, false).await;
+    sqlx::query("UPDATE tenants SET status = 'SUSPENDED' WHERE id = $1")
+        .bind(TENANT_A)
+        .execute(&app.admin_pool)
+        .await
+        .unwrap();
+    let id = uuid::Uuid::new_v4();
+    sqlx::query("INSERT INTO outbox_messages (id, tenant_id, cloudevent) VALUES ($1, $2, $3)")
+        .bind(id)
+        .bind(TENANT_B)
+        .bind(json!({"id": id.to_string(), "data": {"target_source_system": "WMS"}}))
+        .execute(&app.admin_pool)
+        .await
+        .unwrap();
+    let fleet = WorkerFleet::from_json(&json!([
+        {"tenant_id": TENANT_A, "endpoints": {"WMS": {"url": format!("{}/commands", server.base_url)}}},
+        {"tenant_id": TENANT_B, "endpoints": {"WMS": {"url": format!("{}/commands", server.base_url)}}}
+    ]).to_string()).unwrap();
+    let reports = run_fleet_once(&app.app_pool, &fleet).await;
+    assert!(reports[0].1.is_err());
+    assert_eq!(reports[1].1.as_ref().unwrap().delivered, 1);
+    assert_eq!(server.count(), 1);
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn paused_tenant_retains_an_in_flight_delivery_outcome_but_cannot_claim_again() {
+    let app = create_app().await;
+    let id = uuid::Uuid::new_v4();
+    sqlx::query("INSERT INTO outbox_messages (id, tenant_id, cloudevent) VALUES ($1, $2, $3)")
+        .bind(id)
+        .bind(TENANT_A)
+        .bind(json!({"id": id.to_string(), "data": {"target_source_system": "WMS"}}))
+        .execute(&app.admin_pool)
+        .await
+        .unwrap();
+    let worker = config("http://127.0.0.1:9000", "WMS", "in-flight-worker");
+    let message = claim_next(&app.app_pool, &worker).await.unwrap().unwrap();
+    sqlx::query("UPDATE tenants SET status = 'SUSPENDED' WHERE id = $1")
+        .bind(TENANT_A)
+        .execute(&app.admin_pool)
+        .await
+        .unwrap();
+    let state = qms_api::outbox_worker::record_outcome(
+        &app.app_pool,
+        &worker,
+        &message,
+        qms_kernel::outbox::DeliveryOutcome::Delivered,
+        "HTTP 200",
+    )
+    .await
+    .unwrap();
+    assert_eq!(state, qms_kernel::outbox::DeliveryState::Published);
+    assert!(claim_next(&app.app_pool, &worker).await.is_err());
+    let stored: String = sqlx::query_scalar("SELECT status FROM outbox_messages WHERE id = $1")
+        .bind(id)
+        .fetch_one(&app.admin_pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, "PUBLISHED");
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn suspension_and_delivery_audits_use_the_same_tenant_first_lock_order() {
+    let app = create_app().await;
+    let id = uuid::Uuid::new_v4();
+    sqlx::query("INSERT INTO outbox_messages (id, tenant_id, cloudevent) VALUES ($1, $2, $3)")
+        .bind(id)
+        .bind(TENANT_A)
+        .bind(json!({"id": id.to_string(), "data": {"target_source_system": "WMS"}}))
+        .execute(&app.admin_pool)
+        .await
+        .unwrap();
+    let worker = config("http://127.0.0.1:9000", "WMS", "suspension-race");
+    let message = claim_next(&app.app_pool, &worker).await.unwrap().unwrap();
+    let mut admin = app.admin_pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('app.tenant_id', $1, true)")
+        .bind(TENANT_A.to_string())
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+    sqlx::query("SELECT id FROM tenants WHERE id = $1 FOR UPDATE")
+        .bind(TENANT_A)
+        .fetch_one(&mut *admin)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE tenants SET status = 'SUSPENDED' WHERE id = $1")
+        .bind(TENANT_A)
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+    let pool = app.app_pool.clone();
+    let delivery = tokio::spawn(async move {
+        qms_api::outbox_worker::record_outcome(
+            &pool,
+            &worker,
+            &message,
+            qms_kernel::outbox::DeliveryOutcome::Delivered,
+            "HTTP 200",
+        )
+        .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND usename = 'qms_app' AND wait_event_type = 'Lock')",
+            ).fetch_one(&app.admin_pool).await.unwrap();
+            if blocked { break; }
+            tokio::task::yield_now().await;
+        }
+    }).await.expect("delivery should wait on tenant lock");
+    let audited = tokio::time::timeout(
+        Duration::from_secs(5),
+        qms_api::db::append_audit(
+            &mut admin,
+            qms_api::db::AuditParams::new(
+                TENANT_A,
+                "SYSTEM",
+                TENANT_A,
+                "TENANT_STATUS_CHANGED",
+                "SECURITY",
+                json!({"status": "SUSPENDED"}),
+            ),
+        ),
+    )
+    .await;
+    match audited {
+        Ok(Ok(_)) => admin.commit().await.unwrap(),
+        _ => {
+            admin.rollback().await.unwrap();
+            panic!("tenant suspension audit must not deadlock with delivery");
+        }
+    }
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(5), delivery)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap(),
+        qms_kernel::outbox::DeliveryState::Published
+    );
+    app.cleanup().await;
+}
+
+#[test]
+fn fleet_rejects_duplicate_tenants_empty_routes_and_header_injection() {
+    let tenant = TENANT_A;
+    for raw in [
+        "[]".to_string(),
+        json!([{"tenant_id": tenant, "endpoints": {}}]).to_string(),
+        json!([
+            {"tenant_id": tenant, "endpoints": {"WMS": {"url": "http://127.0.0.1:9000/commands"}}},
+            {"tenant_id": tenant, "endpoints": {"WMS": {"url": "http://127.0.0.1:9001/commands"}}}
+        ]).to_string(),
+        json!([{"tenant_id": tenant, "endpoints": {"WMS": {"url": "http://127.0.0.1:9000/commands", "token": "safe\r\nInjected: value"}}}]).to_string(),
+    ] {
+        assert!(WorkerFleet::from_json(&raw).is_err());
+    }
 }

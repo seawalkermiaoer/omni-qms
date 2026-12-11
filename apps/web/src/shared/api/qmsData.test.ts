@@ -157,6 +157,40 @@ describe('QMS 数据适配层', () => {
     expect(events[0]?.title).toBe('巴氏杀菌 CCP 越限')
   })
 
+  it('引用真实源记录创建事件，携带幂等键并映射完整事件', async () => {
+    const createdWire = { ...eventWire, origin: 'DETERMINISTIC_RULE', created_by_kind: 'HUMAN', status: 'OPEN' }
+    const { api, requests } = harness({ '/api/v1/events/from-source': createdWire })
+    const input = {
+      sourceRecordId: '11111111-1111-4111-8111-111111111111',
+      ruleId: 'registered-rule', title: '源记录异常', severity: 'MAJOR', description: '请复核',
+    }
+
+    const created = await api.createEventFromSource(input)
+    await api.createEventFromSource(input)
+
+    expect(requests[0]?.url).toBe('/api/v1/events/from-source')
+    expect(requests[0]?.method).toBe('POST')
+    expect(requests[0]?.body).toEqual({
+      source_record_id: input.sourceRecordId, rule_id: input.ruleId,
+      title: input.title, severity: input.severity, description: input.description, dry_run: false,
+    })
+    expect(requests[0]?.headers['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/i)
+    expect(requests[1]?.headers['idempotency-key']).not.toBe(requests[0]?.headers['idempotency-key'])
+    expect(created).toMatchObject({
+      id: eventWire.id, status: 'OPEN', origin: 'DETERMINISTIC_RULE', createdByKind: 'HUMAN',
+      sourceRefs: [{ refType: 'SOURCE_RECORD_VERSION', refId: 'LIMS-100', version: '3' }],
+      closure: { isClear: false, blockers: [{ code: 'ABNORMAL_TEST', detail: 'MICRO-01' }] },
+    })
+  })
+
+  it('拒绝不完整的创建响应，而不是伪造事件', async () => {
+    const { api } = harness({ '/api/v1/events/from-source': { id: 'event-new' } })
+    await expect(api.createEventFromSource({
+      sourceRecordId: '11111111-1111-4111-8111-111111111111', ruleId: 'registered-rule',
+      title: '异常', severity: 'MAJOR', description: '',
+    })).rejects.toThrow('errors.contract')
+  })
+
   it('修订携带 If-Match 与幂等键', async () => {
     const { api, requests } = harness({
       '/api/v1/events/event-1': { version: 4, diff: { description: { from: 'a', to: 'b' } } },
@@ -417,6 +451,23 @@ describe('QMS 数据适配层', () => {
       tipHash: null,
       limitation: '仅能发现未同步的篡改',
     })
+  })
+
+  it('读取持久 CAPA 列表并按事件筛选，不发送写请求', async () => {
+    const wire = { id: 'capa-saved', title: '已保存的计划', root_cause: '偏离根因', criteria: '无偏离', metric: 'count',
+      observation_window_start: '2026-11-01T00:00:00Z', observation_window_end: '2026-12-01T00:00:00Z',
+      owner_actor_id: 'owner', reviewer_actor_id: 'reviewer', due_date: '2026-12-31T00:00:00Z' }
+    const { api, requests } = harness({ 'GET /api/v1/capas': { items: [wire], total: 1 } })
+    expect(await api.listCapas('event-1')).toEqual([{
+      id: wire.id, title: wire.title, rootCause: wire.root_cause, criteria: wire.criteria, metric: wire.metric,
+      observationWindowStart: wire.observation_window_start, observationWindowEnd: wire.observation_window_end,
+      ownerActorId: wire.owner_actor_id, reviewerActorId: wire.reviewer_actor_id, dueDate: wire.due_date,
+    }])
+    await api.listCapas(null)
+    expect(requests.map(({ method, url }) => ({ method, url }))).toEqual([
+      { method: 'GET', url: '/api/v1/capas?limit=200&event_id=event-1' },
+      { method: 'GET', url: '/api/v1/capas?limit=200' },
+    ])
   })
 
   it('创建 CAPA 计划时提交完整计划并映射响应', async () => {

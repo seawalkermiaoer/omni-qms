@@ -33,8 +33,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .connect(&config.database_url)
         .await?;
 
+    qms_api::db::validate_runtime_role(&pool).await?;
+
     println!(
-        "qms-api listening on http://{address} (env={}, rls enforced by the database role)",
+        "qms-api listening on http://{address} (env={}, database isolation verified)",
         config.env
     );
 
