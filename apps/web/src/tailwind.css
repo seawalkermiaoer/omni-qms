@@ -1,0 +1,20 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-background: var(--paper);
+  --color-foreground: var(--ink);
+  --color-card: var(--surface);
+  --color-card-foreground: var(--ink);
+  --color-muted: var(--surface-subtle);
+  --color-muted-foreground: var(--muted);
+  --color-accent: var(--tint);
+  --color-accent-foreground: var(--signal-text);
+  --color-primary: var(--signal);
+  --color-primary-foreground: var(--signal-on);
+  --color-border: var(--rule);
+  --color-input: var(--rule-strong);
+  --color-ring: var(--signal-bright);
+  --color-destructive: var(--blocked);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--mono);
+}

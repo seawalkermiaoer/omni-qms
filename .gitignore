@@ -8,3 +8,4 @@ test-results/
 /docs
 .env
 *.log
+design-system

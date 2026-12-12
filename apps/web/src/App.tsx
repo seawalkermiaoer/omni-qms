@@ -13,7 +13,19 @@ import { ErrorBoundary } from '@/shared/components/ErrorBoundary'
 import { DraftScopeProvider } from '@/shared/lib/useDraftState'
 import { SessionProvider, useSession } from '@/shared/auth/session'
 import { i18n, LOCALE_STORAGE_KEY, translateError, useTranslation } from '@/shared/i18n'
+import { BrandLogo } from '@/components/BrandLogo'
+import { CustomSelect } from '@/components/ui/custom-select'
 import { navigation, objectTypes, NAVIGATION_COLLAPSED_KEY, NAVIGATION_COLLAPSED_GROUPS_KEY } from '@/shared/navigation'
+import {
+  applyTheme,
+  readStoredThemeAccent,
+  readStoredThemeMode,
+  THEME_ACCENT_STORAGE_KEY,
+  THEME_ACCENTS,
+  THEME_MODE_STORAGE_KEY,
+  type ThemeAccent,
+  type ThemeMode,
+} from '@/shared/theme'
 import type { QmsApi } from '@/shared/api/qms'
 import type { QmsDataApi } from '@/shared/api/data'
 import type { ObjectsApi } from '@/shared/api/objects'
@@ -28,25 +40,76 @@ export interface AppProps {
 function LanguageSelector() {
   const { t, i18n: locale } = useTranslation()
   return (
-    <label className="language-selector">
-      <span>{t('app.language')}</span>
-      <select
-        value={locale.resolvedLanguage}
-        onChange={(event) => {
-          const language = event.target.value
+    <div className="language-selector">
+      <label htmlFor="app-language-select">{t('app.language')}</label>
+      <CustomSelect
+        id="app-language-select"
+        className="w-[104px]"
+        value={locale.resolvedLanguage ?? 'zh-CN'}
+        onChange={(language) => {
           localStorage.setItem(LOCALE_STORAGE_KEY, language)
           void locale.changeLanguage(language)
         }}
+        options={[
+          { value: 'zh-CN', label: '简体中文' },
+          { value: 'en', label: 'English' },
+        ]}
+      />
+    </div>
+  )
+}
+
+function ThemeControls({
+  mode,
+  accent,
+  onModeChange,
+  onAccentChange,
+}: {
+  mode: ThemeMode
+  accent: ThemeAccent
+  onModeChange: (next: ThemeMode) => void
+  onAccentChange: (next: ThemeAccent) => void
+}) {
+  const { t } = useTranslation()
+  const nextMode: ThemeMode = mode === 'light' ? 'dark' : 'light'
+  return (
+    <div className="theme-controls">
+      <div className="theme-swatches" role="group" aria-label={t('theme.accent')}>
+        {THEME_ACCENTS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className="theme-swatch"
+            style={{ backgroundColor: item.swatch }}
+            aria-label={t(item.labelKey)}
+            title={t(item.labelKey)}
+            aria-pressed={accent === item.id}
+            onClick={() => onAccentChange(item.id)}
+          />
+        ))}
+      </div>
+      <button
+        type="button"
+        className="theme-mode-toggle"
+        aria-label={t(nextMode === 'dark' ? 'theme.toDark' : 'theme.toLight')}
+        title={t(nextMode === 'dark' ? 'theme.toDark' : 'theme.toLight')}
+        onClick={() => onModeChange(nextMode)}
       >
-        <option value="zh-CN" lang="zh-CN">简体中文</option>
-        <option value="en" lang="en">English</option>
-      </select>
-    </label>
+        {nextMode === 'dark' ? (
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" /></svg>
+        ) : (
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" /></svg>
+        )}
+        <span>{t(nextMode === 'dark' ? 'theme.toDark' : 'theme.toLight')}</span>
+      </button>
+    </div>
   )
 }
 
 export function App({ api, dataApi, objectsApi, storage }: AppProps) {
   const { t, i18n: locale } = useTranslation()
+  const [themeMode, setThemeMode] = useState<ThemeMode>(readStoredThemeMode)
+  const [themeAccent, setThemeAccent] = useState<ThemeAccent>(readStoredThemeAccent)
   const [queryClient] = useState(
     () => new QueryClient({
       defaultOptions: {
@@ -62,16 +125,37 @@ export function App({ api, dataApi, objectsApi, storage }: AppProps) {
   }, [])
 
   useEffect(() => {
+    applyTheme(themeMode, themeAccent)
+  }, [themeMode, themeAccent])
+
+  useEffect(() => {
     document.documentElement.lang = locale.resolvedLanguage ?? 'zh-CN'
     document.title = t('app.title')
   }, [locale.resolvedLanguage, t])
+
+  const handleModeChange = (next: ThemeMode) => {
+    setThemeMode(next)
+    try { localStorage.setItem(THEME_MODE_STORAGE_KEY, next) } catch { /* ignore */ }
+  }
+
+  const handleAccentChange = (next: ThemeAccent) => {
+    setThemeAccent(next)
+    try { localStorage.setItem(THEME_ACCENT_STORAGE_KEY, next) } catch { /* ignore */ }
+  }
 
   return (
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
         <SessionProvider api={api} storage={storage}>
           <HashRouter>
-            <AppGate dataApi={dataApi} objectsApi={objectsApi} />
+            <AppGate
+              dataApi={dataApi}
+              objectsApi={objectsApi}
+              themeMode={themeMode}
+              themeAccent={themeAccent}
+              onModeChange={handleModeChange}
+              onAccentChange={handleAccentChange}
+            />
           </HashRouter>
         </SessionProvider>
       </QueryClientProvider>
@@ -79,7 +163,21 @@ export function App({ api, dataApi, objectsApi, storage }: AppProps) {
   )
 }
 
-function AppGate({ dataApi, objectsApi }: { dataApi: QmsDataApi; objectsApi: ObjectsApi }) {
+function AppGate({
+  dataApi,
+  objectsApi,
+  themeMode,
+  themeAccent,
+  onModeChange,
+  onAccentChange,
+}: {
+  dataApi: QmsDataApi
+  objectsApi: ObjectsApi
+  themeMode: ThemeMode
+  themeAccent: ThemeAccent
+  onModeChange: (next: ThemeMode) => void
+  onAccentChange: (next: ThemeAccent) => void
+}) {
   const { t } = useTranslation()
   const { status, actor, login } = useSession()
   const [loginError, setLoginError] = useState<unknown>(null)
@@ -96,22 +194,99 @@ function AppGate({ dataApi, objectsApi }: { dataApi: QmsDataApi; objectsApi: Obj
       }
     }
     return (
-      <main className="login-shell">
-        <div className="login-topline"><span className="brand-wordmark">OMNI-QMS</span><LanguageSelector /></div>
-        <p className="eyebrow">{t('app.subtitle')}</p>
-        <h1>{t('app.title')}</h1>
-        {loginError !== null && <p className="login-error" role="alert">{translateError(loginError, 'auth.failed')}</p>}
-        <LoginForm onSubmit={handleSubmit} />
-      </main>
+      <div className="login-industrial">
+        <section className="login-canvas" aria-hidden="true">
+          <div className="login-canvas-brand">
+            <span className="brand-mark"><BrandLogo size={38} /></span>
+            <div>
+              <strong>OMNI-QMS</strong>
+              <span>INDUSTRIAL QUALITY COMMAND</span>
+            </div>
+          </div>
+
+          <div className="login-canvas-body">
+            <h2>{t('auth.heroHeadline')}<br />{t('auth.heroHeadlineSub')}</h2>
+            <p>{t('auth.heroDesc')}</p>
+
+            <div className="login-telemetry-stack">
+              <div className="login-telemetry-card">
+                <div>
+                  <span className="login-telemetry-meta">{t('auth.card1Meta')}</span>
+                  <strong>{t('auth.card1Title')}</strong>
+                </div>
+                <span className="login-telemetry-pill pill-pass">{t('auth.card1Badge')}</span>
+              </div>
+              <div className="login-telemetry-card is-offset">
+                <div>
+                  <span className="login-telemetry-meta">{t('auth.card2Meta')}</span>
+                  <strong>{t('auth.card2Title')}</strong>
+                </div>
+                <span className="login-telemetry-pill pill-info">{t('auth.card2Badge')}</span>
+              </div>
+              <div className="login-telemetry-card">
+                <div>
+                  <span className="login-telemetry-meta">{t('auth.card3Meta')}</span>
+                  <strong>{t('auth.card3Title')}</strong>
+                </div>
+                <span className="login-telemetry-pill pill-accent">{t('auth.card3Badge')}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="login-canvas-foot">ZERO-TRUST TENANT ISOLATION · AUDIT-READY BY DESIGN</div>
+        </section>
+
+        <main className="login-shell login-docked-rail">
+          <div className="login-rail-top">
+            <ThemeControls mode={themeMode} accent={themeAccent} onModeChange={onModeChange} onAccentChange={onAccentChange} />
+            <LanguageSelector />
+          </div>
+
+          <div className="login-rail-center">
+            <span className="login-rail-badge">{t('auth.badge')}</span>
+            <p className="eyebrow">{t('app.subtitle')}</p>
+            <h1>{t('app.title')}</h1>
+            <p className="login-hint">{t('auth.loginHint')}</p>
+            {loginError !== null && <p className="login-error" role="alert">{translateError(loginError, 'auth.failed')}</p>}
+            <LoginForm onSubmit={handleSubmit} />
+          </div>
+
+          <footer className="login-rail-foot">
+            <span className="brand-wordmark">OMNI-QMS</span>
+            <span>{t('auth.footerNotice')}</span>
+          </footer>
+        </main>
+      </div>
     )
   }
 
   return <DraftScopeProvider key={`${actor.tenant_id}:${actor.id}`} scope={`${actor.tenant_id}:${actor.id}`}>
-    <ApplicationShell dataApi={dataApi} objectsApi={objectsApi} />
+    <ApplicationShell
+      dataApi={dataApi}
+      objectsApi={objectsApi}
+      themeMode={themeMode}
+      themeAccent={themeAccent}
+      onModeChange={onModeChange}
+      onAccentChange={onAccentChange}
+    />
   </DraftScopeProvider>
 }
 
-function ApplicationShell({ dataApi, objectsApi }: { dataApi: QmsDataApi; objectsApi: ObjectsApi }) {
+function ApplicationShell({
+  dataApi,
+  objectsApi,
+  themeMode,
+  themeAccent,
+  onModeChange,
+  onAccentChange,
+}: {
+  dataApi: QmsDataApi
+  objectsApi: ObjectsApi
+  themeMode: ThemeMode
+  themeAccent: ThemeAccent
+  onModeChange: (next: ThemeMode) => void
+  onAccentChange: (next: ThemeAccent) => void
+}) {
   const { t } = useTranslation()
   const { actor, logout } = useSession()
   const queryClient = useQueryClient()
@@ -204,13 +379,19 @@ function ApplicationShell({ dataApi, objectsApi }: { dataApi: QmsDataApi; object
           {t('app.menu')}
         </button>
         <Link className="brand" to="/" onClick={() => setMenuOpen(false)}>
-          <span className="brand-mark" aria-hidden="true">Q</span>
+          <span className="brand-mark" aria-hidden="true"><BrandLogo size={34} /></span>
           <span><strong>OMNI-QMS</strong><small>{t('app.subtitle')}</small></span>
         </Link>
         <div className="header-actions">
+          <ThemeControls mode={themeMode} accent={themeAccent} onModeChange={onModeChange} onAccentChange={onAccentChange} />
+          <span className="header-divider" aria-hidden="true" />
           <LanguageSelector />
-          <span className="actor-name">{actor.display_name}</span>
-          <span className="actor-type">{t(`actor.${actor.kind}`)}</span>
+          <span className="header-divider" aria-hidden="true" />
+          <div className="header-user-pill">
+            <span className="actor-avatar" aria-hidden="true">{actor.display_name.trim().slice(0, 1).toUpperCase()}</span>
+            <span className="actor-name">{actor.display_name}</span>
+            <span className="actor-type">{t(`actor.${actor.kind}`)}</span>
+          </div>
           <button className="logout-button" type="button" onClick={() => { logout(); queryClient.clear() }}>{t('app.logout')}</button>
         </div>
       </header>
@@ -273,12 +454,15 @@ function ApplicationShell({ dataApi, objectsApi }: { dataApi: QmsDataApi; object
         </aside>
         <main className="workbench-main" id="main-content" tabIndex={-1}>
           <div className="page-heading">
-            <p className="eyebrow">{t(group?.label ?? 'nav.objects')}</p>
-            <h1 ref={headingRef} tabIndex={-1}>{title}</h1>
+            <div>
+              <p className="eyebrow">{group && group.label !== active?.label ? t(group.label) : t(knownObject ? 'nav.objects' : 'app.subtitle')}</p>
+              <h1 ref={headingRef} tabIndex={-1}>{title}</h1>
+            </div>
+            {location.pathname === '/' && <span className="page-heading-meta">{t('workbench.hero.badge')}</span>}
           </div>
           <Routes>
-            <Route path="/" element={<WorkbenchPage api={dataApi} actorType={actor.kind} />} />
-            <Route path="/events" element={<WorkbenchPage api={dataApi} actorType={actor.kind} />} />
+            <Route path="/" element={<WorkbenchPage api={dataApi} actorType={actor.kind} mode="workbench" />} />
+            <Route path="/events" element={<WorkbenchPage api={dataApi} actorType={actor.kind} mode="events" />} />
             <Route path="/objects/:objectType" element={<ObjectPage api={objectsApi} />} />
             <Route path="/recalls" element={<div className="workbench-detail"><RecallSection api={dataApi} /></div>} />
             <Route path="/system/sync" element={<SourceFreshnessSection api={dataApi} />} />

@@ -6,7 +6,9 @@ import { createQmsApi } from '@/shared/api/qms'
 import { createQmsDataApi } from '@/shared/api/qmsData'
 import { createObjectsApi } from '@/shared/api/objects'
 import { TOKEN_STORAGE_KEY } from '@/shared/auth/session'
+import '@/tailwind.css'
 import '@/styles.css'
+import '@/themes.css'
 
 const storage = window.sessionStorage
 
