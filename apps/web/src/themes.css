@@ -1,0 +1,143 @@
+/* ==========================================================================
+   OMNI-QMS Theme Overrides — Dark Obsidian Mode & Multi-Accent Presets
+   Default Light + Precision Teal tokens live in styles.css.
+   ========================================================================== */
+
+[data-mode='dark'] {
+  color-scheme: dark;
+  --ink: #f1f5f9;
+  --slate: #cbd5e1;
+  --muted: #94a3b8;
+  --subtle: #64748b;
+  --graphite: #090d14;
+  --paper: #090d14;
+  --surface: #131b2b;
+  --surface-subtle: #0f1521;
+  --hover: #1a2438;
+  --rule: rgba(148, 163, 184, 0.16);
+  --rule-strong: rgba(148, 163, 184, 0.3);
+
+  --verified: #6ee7b7;
+  --verified-tint: rgba(16, 185, 129, 0.14);
+  --verified-border: rgba(16, 185, 129, 0.34);
+  --warning: #fcd34d;
+  --warning-tint: rgba(245, 158, 11, 0.14);
+  --warning-border: rgba(245, 158, 11, 0.34);
+  --blocked: #fda4af;
+  --danger-tint: rgba(244, 63, 94, 0.14);
+  --danger-border: rgba(244, 63, 94, 0.34);
+  --info: #7dd3fc;
+  --info-tint: rgba(56, 189, 248, 0.14);
+  --info-border: rgba(56, 189, 248, 0.34);
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.32);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 28px 64px rgba(0, 0, 0, 0.6);
+  --shadow-drawer: -24px 0 64px rgba(0, 0, 0, 0.68);
+  --backdrop-mask: rgba(4, 7, 13, 0.68);
+}
+
+[data-mode='dark'][data-accent='teal'] {
+  --signal: #14b8a6;
+  --signal-hover: #2dd4bf;
+  --signal-active: #0d9488;
+  --signal-bright: #2dd4bf;
+  --tint: rgba(20, 184, 166, 0.15);
+  --signal-border: rgba(45, 212, 191, 0.36);
+  --signal-text: #5eead4;
+  --signal-on: #041313;
+  --signal-ring: rgba(45, 212, 191, 0.24);
+}
+
+[data-accent='cobalt'] {
+  --signal: #1d4ed8;
+  --signal-hover: #1e40af;
+  --signal-active: #1e3a8a;
+  --signal-bright: #2563eb;
+  --tint: #eff6ff;
+  --signal-border: #bfdbfe;
+  --signal-text: #1e40af;
+  --signal-on: #ffffff;
+  --signal-ring: rgba(37, 99, 235, 0.2);
+}
+[data-mode='dark'][data-accent='cobalt'] {
+  --signal: #3b82f6;
+  --signal-hover: #60a5fa;
+  --signal-active: #2563eb;
+  --signal-bright: #60a5fa;
+  --tint: rgba(59, 130, 246, 0.16);
+  --signal-border: rgba(96, 165, 250, 0.38);
+  --signal-text: #93c5fd;
+  --signal-on: #041024;
+  --signal-ring: rgba(96, 165, 250, 0.25);
+}
+
+[data-accent='indigo'] {
+  --signal: #4338ca;
+  --signal-hover: #3730a3;
+  --signal-active: #312e81;
+  --signal-bright: #4f46e5;
+  --tint: #eef2ff;
+  --signal-border: #c7d2fe;
+  --signal-text: #3730a3;
+  --signal-on: #ffffff;
+  --signal-ring: rgba(79, 70, 229, 0.2);
+}
+[data-mode='dark'][data-accent='indigo'] {
+  --signal: #818cf8;
+  --signal-hover: #a5b4fc;
+  --signal-active: #6366f1;
+  --signal-bright: #818cf8;
+  --tint: rgba(129, 140, 248, 0.16);
+  --signal-border: rgba(165, 180, 252, 0.38);
+  --signal-text: #c7d2fe;
+  --signal-on: #0e1030;
+  --signal-ring: rgba(165, 180, 252, 0.25);
+}
+
+[data-accent='emerald'] {
+  --signal: #047857;
+  --signal-hover: #065f46;
+  --signal-active: #064e3b;
+  --signal-bright: #059669;
+  --tint: #ecfdf5;
+  --signal-border: #a7f3d0;
+  --signal-text: #065f46;
+  --signal-on: #ffffff;
+  --signal-ring: rgba(5, 150, 105, 0.2);
+}
+[data-mode='dark'][data-accent='emerald'] {
+  --signal: #10b981;
+  --signal-hover: #34d399;
+  --signal-active: #059669;
+  --signal-bright: #34d399;
+  --tint: rgba(16, 185, 129, 0.16);
+  --signal-border: rgba(52, 211, 153, 0.36);
+  --signal-text: #6ee7b7;
+  --signal-on: #031a12;
+  --signal-ring: rgba(52, 211, 153, 0.24);
+}
+
+[data-accent='amber'] {
+  --signal: #b45309;
+  --signal-hover: #92400e;
+  --signal-active: #78350f;
+  --signal-bright: #d97706;
+  --tint: #fffbeb;
+  --signal-border: #fde68a;
+  --signal-text: #92400e;
+  --signal-on: #ffffff;
+  --signal-ring: rgba(217, 119, 6, 0.2);
+}
+[data-mode='dark'][data-accent='amber'] {
+  --signal: #f59e0b;
+  --signal-hover: #fbbf24;
+  --signal-active: #d97706;
+  --signal-bright: #fbbf24;
+  --tint: rgba(245, 158, 11, 0.16);
+  --signal-border: rgba(251, 191, 36, 0.36);
+  --signal-text: #fcd34d;
+  --signal-on: #1f1302;
+  --signal-ring: rgba(251, 191, 36, 0.24);
+}

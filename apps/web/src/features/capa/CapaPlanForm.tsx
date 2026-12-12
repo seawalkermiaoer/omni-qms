@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { Check } from 'lucide-react'
 import { DraftActions } from '@/shared/components/DraftActions'
 import { useDraftState } from '@/shared/lib/useDraftState'
 import { useTranslation } from '@/shared/i18n'
@@ -9,6 +10,8 @@ import {
   type EvidenceDraft,
 } from '@/shared/components/EvidenceRefRows'
 import type { CapaPlanInput } from '@/shared/types'
+import { Button } from '@/components/ui/button'
+import { Separator } from '@/components/ui/separator'
 
 export interface CapaPlanFormProps {
   eventId: string | null
@@ -87,12 +90,12 @@ export function CapaPlanForm({ eventId, onSubmit, busy = false }: CapaPlanFormPr
   }
 
   return (
-    <section className="capa-plan-form" data-draft-form>
-      <h3>{t('capa.newPlan')}</h3>
+    <section className="capa-plan-form flex flex-col gap-4" data-draft-form>
+      <h3 className="m-0 text-sm font-semibold">{t('capa.newPlan')}</h3>
 
       {errors.length > 0 && (
         <div role="alert">
-          <ul>
+          <ul className="m-0 pl-4">
             {errors.map((key) => (
               <li key={key}>{t(key)}</li>
             ))}
@@ -100,87 +103,79 @@ export function CapaPlanForm({ eventId, onSubmit, busy = false }: CapaPlanFormPr
         </div>
       )}
 
-      <fieldset disabled={disabled}>
-      <label htmlFor="capa-title">{t('capa.title')}</label>
-      <input
-        id="capa-title"
-        type="text"
-        value={title}
-        onChange={(event) => update('title', event.target.value)}
-      />
+      <fieldset disabled={disabled} className="grid gap-3">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="capa-title" className="!m-0">{t('capa.title')}</label>
+          <input id="capa-title" type="text" className="ui-compact-input" value={title}
+            onChange={(event) => update('title', event.target.value)} />
+        </div>
 
-      <label htmlFor="capa-root-cause">{t('capa.rootCause')}</label>
-      <input
-        id="capa-root-cause"
-        type="text"
-        value={rootCause}
-        onChange={(event) => update('rootCause', event.target.value)}
-      />
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="capa-root-cause" className="!m-0">{t('capa.rootCause')}</label>
+          <input id="capa-root-cause" type="text" className="ui-compact-input" value={rootCause}
+            onChange={(event) => update('rootCause', event.target.value)} />
+        </div>
 
-      <label htmlFor="capa-criteria">{t('capa.criteria')}</label>
-      <input
-        id="capa-criteria"
-        type="text"
-        value={criteria}
-        onChange={(event) => update('criteria', event.target.value)}
-      />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="capa-criteria" className="!m-0">{t('capa.criteria')}</label>
+            <input id="capa-criteria" type="text" className="ui-compact-input" value={criteria}
+              onChange={(event) => update('criteria', event.target.value)} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="capa-metric" className="!m-0">{t('capa.metric')}</label>
+            <input id="capa-metric" type="text" className="ui-compact-input" value={metric}
+              onChange={(event) => update('metric', event.target.value)} />
+          </div>
+        </div>
 
-      <label htmlFor="capa-metric">{t('capa.metric')}</label>
-      <input
-        id="capa-metric"
-        type="text"
-        value={metric}
-        onChange={(event) => update('metric', event.target.value)}
-      />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="capa-window-start" className="!m-0">{t('capa.windowStart')}</label>
+            <input id="capa-window-start" type="text" className="ui-compact-input" value={windowStart}
+              onChange={(event) => update('windowStart', event.target.value)} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="capa-window-end" className="!m-0">{t('capa.windowEnd')}</label>
+            <input id="capa-window-end" type="text" className="ui-compact-input" value={windowEnd}
+              onChange={(event) => update('windowEnd', event.target.value)} />
+          </div>
+        </div>
 
-      <label htmlFor="capa-window-start">{t('capa.windowStart')}</label>
-      <input
-        id="capa-window-start"
-        type="text"
-        value={windowStart}
-        onChange={(event) => update('windowStart', event.target.value)}
-      />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="capa-owner" className="!m-0">{t('capa.owner')}</label>
+            <input id="capa-owner" type="text" className="ui-compact-input" value={ownerActorId}
+              onChange={(event) => update('ownerActorId', event.target.value)} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="capa-reviewer" className="!m-0">{t('capa.reviewer')}</label>
+            <input id="capa-reviewer" type="text" className="ui-compact-input" value={reviewerActorId}
+              onChange={(event) => update('reviewerActorId', event.target.value)} />
+          </div>
+        </div>
 
-      <label htmlFor="capa-window-end">{t('capa.windowEnd')}</label>
-      <input
-        id="capa-window-end"
-        type="text"
-        value={windowEnd}
-        onChange={(event) => update('windowEnd', event.target.value)}
-      />
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="capa-due-date" className="!m-0">{t('capa.dueDate')}</label>
+          <input id="capa-due-date" type="text" className="ui-compact-input" value={dueDate}
+            onChange={(event) => update('dueDate', event.target.value)} />
+        </div>
 
-      <label htmlFor="capa-owner">{t('capa.owner')}</label>
-      <input
-        id="capa-owner"
-        type="text"
-        value={ownerActorId}
-        onChange={(event) => update('ownerActorId', event.target.value)}
-      />
+        <Separator />
 
-      <label htmlFor="capa-reviewer">{t('capa.reviewer')}</label>
-      <input
-        id="capa-reviewer"
-        type="text"
-        value={reviewerActorId}
-        onChange={(event) => update('reviewerActorId', event.target.value)}
-      />
-
-      <label htmlFor="capa-due-date">{t('capa.dueDate')}</label>
-      <input
-        id="capa-due-date"
-        type="text"
-        value={dueDate}
-        onChange={(event) => update('dueDate', event.target.value)}
-      />
-
-      <h4>{t('capa.rootCauseEvidence')}</h4>
-      <EvidenceRefRows labelPrefix={t('capa.rootCauseEvidence')} rows={evidence} onChange={(rows) => update('evidence', rows)} />
-
-      <button type="button" disabled={disabled} onClick={handleSubmit}>
-        {t('capa.submitPlan')}
-      </button>
+        <div className="flex flex-col gap-2">
+          <h4 className="m-0 text-xs font-semibold text-[var(--slate)]">{t('capa.rootCauseEvidence')}</h4>
+          <EvidenceRefRows labelPrefix={t('capa.rootCauseEvidence')} rows={evidence} onChange={(rows) => update('evidence', rows)} />
+        </div>
       </fieldset>
-      <DraftActions draft={draft} busy={disabled} />
+
+      <div className="record-form-actions">
+        <DraftActions draft={draft} busy={disabled} />
+        <Button type="button" size="sm" disabled={disabled} onClick={handleSubmit}>
+          <Check aria-hidden="true" className="h-3.5 w-3.5" />
+          {t('capa.submitPlan')}
+        </Button>
+      </div>
     </section>
   )
 }

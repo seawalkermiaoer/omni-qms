@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { ChevronRight, Inbox, Plus } from 'lucide-react'
 import { formatNumber, translateError, useTranslation } from '@/shared/i18n'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { RecordDrawer } from '@/shared/components/RecordDrawer'
@@ -7,6 +8,9 @@ import { useDraftState } from '@/shared/lib/useDraftState'
 import { RecallPanel } from '@/features/recalls/RecallPanel'
 import type { QmsDataApi } from '@/shared/api/data'
 import type { CreateRecallInput, RecallBalanceResult, RecallCase, RecallQuantitiesInput } from '@/shared/types'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { CustomSelect } from '@/components/ui/custom-select'
 
 export interface RecallSectionProps {
   api: QmsDataApi
@@ -39,24 +43,38 @@ function RecallCreateForm({ onSubmit, busy }: {
     }
   }
   return (
-    <div className="recall-create" data-draft-form>
-      <fieldset disabled={busy}>
-        <label htmlFor="recall-level">{t('recalls.level')}</label>
-        <select id="recall-level" value={values.recallLevel}
-          onChange={(event) => setValues((current) => ({ ...current, recallLevel: event.target.value }))}>
-          {recallLevels.map((level) => (
-            <option key={level} value={level}>{t(`recalls.level.${level}`, { defaultValue: level })}</option>
-          ))}
-        </select>
-        <label htmlFor="recall-scope">{t('recalls.scope')}</label>
-        <input id="recall-scope" type="text" value={values.scope}
-          onChange={(event) => setValues((current) => ({ ...current, scope: event.target.value }))} />
-        <label htmlFor="recall-started-at">{t('recalls.startedAt')}</label>
-        <input id="recall-started-at" type="text" value={values.startedAt}
-          onChange={(event) => setValues((current) => ({ ...current, startedAt: event.target.value }))} />
-        <button type="button" disabled={busy} onClick={handleSubmit}>{t('recalls.create')}</button>
+    <div className="recall-create flex flex-col gap-4" data-draft-form>
+      <fieldset disabled={busy} className="grid gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="recall-level" className="!m-0">{t('recalls.level')}</label>
+            <CustomSelect
+              id="recall-level"
+              disabled={busy}
+              value={values.recallLevel}
+              onChange={(next) => setValues((current) => ({ ...current, recallLevel: next }))}
+              options={recallLevels.map((level) => ({
+                value: level,
+                label: t(`recalls.level.${level}`, { defaultValue: level }),
+              }))}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="recall-started-at" className="!m-0">{t('recalls.startedAt')}</label>
+            <input id="recall-started-at" type="text" className="ui-compact-input" value={values.startedAt}
+              onChange={(event) => setValues((current) => ({ ...current, startedAt: event.target.value }))} />
+          </div>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="recall-scope" className="!m-0">{t('recalls.scope')}</label>
+          <input id="recall-scope" type="text" className="ui-compact-input" value={values.scope}
+            onChange={(event) => setValues((current) => ({ ...current, scope: event.target.value }))} />
+        </div>
       </fieldset>
-      <DraftActions draft={draft} busy={busy} />
+      <div className="record-form-actions">
+        <DraftActions draft={draft} busy={busy} />
+        <Button type="button" size="sm" disabled={busy} onClick={handleSubmit}>{t('recalls.create')}</Button>
+      </div>
     </div>
   )
 }
@@ -89,7 +107,6 @@ export function RecallSection({ api }: RecallSectionProps) {
     onSuccess: (created) => {
       setCreating(false)
       setError(null)
-      // Keep the server-returned record available even before the list refresh completes.
       queryClient.setQueryData<RecallCase[]>(['recalls'], (current = []) => [
         ...current.filter((item) => item.id !== created.id), created,
       ])
@@ -119,18 +136,27 @@ export function RecallSection({ api }: RecallSectionProps) {
     <section className="recall-section">
       <div className="record-list-toolbar">
         <h2>{t('recalls.heading')}</h2>
-        <button type="button" disabled={busy} onClick={() => {
-          setSelectedId(null)
-          setError(null)
-          setCreating(true)
-        }}>
-          {t('records.add')}
-        </button>
+        <div className="record-list-tools">
+          {recallsQuery.isSuccess && <span className="record-list-count">{t('records.count', { count: recalls.length })}</span>}
+          <Button type="button" size="sm" disabled={busy} onClick={() => {
+            setSelectedId(null)
+            setError(null)
+            setCreating(true)
+          }}>
+            <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+            {t('records.add')}
+          </Button>
+        </div>
       </div>
 
       {recallsQuery.isError && <p role="alert">{errorMessage(recallsQuery.error)}</p>}
       <nav className="recall-list" aria-label={t('recalls.cases')} aria-busy={recallsQuery.isFetching}>
-        {recallsQuery.isSuccess && recalls.length === 0 && <div className="record-list-empty"><p>{t('records.empty')}</p></div>}
+        {recallsQuery.isSuccess && recalls.length === 0 && (
+          <div className="record-list-empty">
+            <Inbox aria-hidden="true" className="h-7 w-7 text-[var(--subtle)]" />
+            <p>{t('records.empty')}</p>
+          </div>
+        )}
         {recalls.map((item) => (
           <button
             type="button"
@@ -143,7 +169,15 @@ export function RecallSection({ api }: RecallSectionProps) {
               setError(null)
             }}
           >
-            {t(`recalls.level.${item.recallLevel}`, { defaultValue: item.recallLevel })} · {item.scope}
+            <span className="record-row-title">
+              {t(`recalls.level.${item.recallLevel}`, { defaultValue: item.recallLevel })} · {item.scope}
+            </span>
+            <span className="record-row-end" aria-hidden="true">
+              <Badge variant={item.recallLevel === 'LEVEL_1' ? 'destructive' : 'warning'}>
+                {t(`recalls.level.${item.recallLevel}`, { defaultValue: item.recallLevel })}
+              </Badge>
+              <ChevronRight aria-hidden="true" className="record-row-chevron h-4 w-4" />
+            </span>
           </button>
         ))}
       </nav>
@@ -167,7 +201,7 @@ export function RecallSection({ api }: RecallSectionProps) {
               await quantitiesMutation.mutateAsync(input)
             }} />
           {balance !== null && (
-            <p className="recall-balance-result" role="status">
+            <p className="recall-balance-result rounded-lg border border-[var(--verified-border)] bg-[var(--verified-tint)] px-3 py-2 text-xs font-medium text-[var(--verified)]" role="status">
               {balance.balanced
                 ? t('recalls.serverBalanced')
                 : t('recalls.serverDifference', { value: formatNumber(balance.difference) })}
