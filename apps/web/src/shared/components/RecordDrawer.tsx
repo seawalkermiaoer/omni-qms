@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { Maximize2, Minimize2, X } from 'lucide-react'
 import { useTranslation } from '@/shared/i18n'
+import { Button } from '@/components/ui/button'
 
 let openDrawers = 0
 let originalOverflow = ''
@@ -18,6 +20,7 @@ export function RecordDrawer({ open, onClose, title, children, busy = false }: R
   const ref = useRef<HTMLDialogElement>(null)
   const dirty = useRef(new Set<Element>())
   const [confirmClose, setConfirmClose] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   useEffect(() => {
     if (!open || !ref.current) return
     const dialog = ref.current
@@ -27,6 +30,7 @@ export function RecordDrawer({ open, onClose, title, children, busy = false }: R
     document.body.style.overflow = 'hidden'
     dirty.current.clear()
     setConfirmClose(false)
+    setExpanded(false)
     if (typeof dialog.showModal === 'function') dialog.showModal()
     else dialog.setAttribute('open', '')
     const saved = (event: Event) => {
@@ -58,7 +62,7 @@ export function RecordDrawer({ open, onClose, title, children, busy = false }: R
     dirty.current.add(target.closest('[data-draft-form]') ?? ref.current)
   }
   return (
-    <dialog ref={ref} className="record-drawer" aria-labelledby={titleId} aria-modal="true"
+    <dialog ref={ref} className={`record-drawer${expanded ? ' is-expanded' : ''}`} aria-labelledby={titleId} aria-modal="true"
       onChangeCapture={(event) => markDirty(event.target)}
       onClickCapture={(event) => {
         if (event.target instanceof Element && event.target.closest('[data-draft-change]')) markDirty(event.target)
@@ -86,15 +90,47 @@ export function RecordDrawer({ open, onClose, title, children, busy = false }: R
         if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) requestClose()
       } }}>
       <header className="record-drawer-header">
-        <div><p className="eyebrow">{t('records.workspace')}</p><h2 id={titleId}>{title}</h2></div>
-        <button className="drawer-close" type="button" aria-label={t('records.close')} disabled={busy} onClick={requestClose}>
-          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="m6 6 12 12M18 6 6 18" /></svg>
-        </button>
+        <div className="min-w-0 flex-1">
+          <p className="eyebrow">{t('records.workspace')}</p>
+          <h2 id={titleId}>{title}</h2>
+        </div>
+        <div className="drawer-header-actions">
+          <Button
+            className="drawer-close"
+            type="button"
+            variant="outline"
+            size="icon"
+            aria-label={t('records.close')}
+            disabled={busy}
+            onClick={requestClose}
+          >
+            <X aria-hidden="true" className="h-4 w-4" />
+          </Button>
+          <Button
+            className="drawer-expand"
+            type="button"
+            variant="outline"
+            size="icon"
+            disabled={busy}
+            aria-label={t(expanded ? 'records.restoreDrawer' : 'records.expandDrawer')}
+            title={t(expanded ? 'records.restoreDrawer' : 'records.expandDrawer')}
+            aria-pressed={expanded}
+            onClick={() => setExpanded((current) => !current)}
+          >
+            {expanded ? (
+              <Minimize2 aria-hidden="true" className="h-3.5 w-3.5" />
+            ) : (
+              <Maximize2 aria-hidden="true" className="h-3.5 w-3.5" />
+            )}
+          </Button>
+        </div>
       </header>
       {confirmClose && <div className="drawer-close-confirm" role="alert">
         <p>{t('records.unsaved')}</p>
-        <button type="button" className="secondary-button" disabled={busy} onClick={() => setConfirmClose(false)}>{t('records.keepEditing')}</button>
-        <button type="button" className="secondary-button" disabled={busy} onClick={() => { if (!busy) onClose() }}>{t('records.discardChanges')}</button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" size="xs" disabled={busy} onClick={() => setConfirmClose(false)}>{t('records.keepEditing')}</Button>
+          <Button type="button" variant="destructive" size="xs" disabled={busy} onClick={() => { if (!busy) onClose() }}>{t('records.discardChanges')}</Button>
+        </div>
       </div>}
       <div className="record-drawer-body">{children}</div>
     </dialog>

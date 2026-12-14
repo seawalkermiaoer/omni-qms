@@ -1,9 +1,11 @@
 import { useState } from 'react'
+import { Plus } from 'lucide-react'
 import { translateError, useTranslation } from '@/shared/i18n'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { RecordDrawer } from '@/shared/components/RecordDrawer'
 import { CapaPanel } from '@/features/capa/CapaPanel'
 import { CapaPlanForm } from '@/features/capa/CapaPlanForm'
+import { Button } from '@/components/ui/button'
 import type { QmsDataApi } from '@/shared/api/data'
 import type { Capa, CapaPlanInput, EffectivenessInput, EffectivenessResult } from '@/shared/types'
 
@@ -64,29 +66,54 @@ export function CapaSection({ api, eventId }: CapaSectionProps) {
   }
 
   return (
-    <section className="capa-section">
+    <section className="capa-section precision-panel">
       <div className="record-list-toolbar">
         <h2>{t('capa.heading')}</h2>
-        <button type="button" disabled={busy} onClick={() => {
-          setSelectedId(null)
-          setError(null)
-          setCreating(true)
-        }}>
-          {t('records.add')}
-        </button>
+        <div className="record-list-tools">
+          {capasQuery.isSuccess && <span className="record-list-count">{t('records.count', { count: records.length })}</span>}
+          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => {
+            setSelectedId(null)
+            setError(null)
+            setCreating(true)
+          }}>
+            <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+            {t('records.add')}
+          </Button>
+        </div>
       </div>
-      {capasQuery.isPending && <p role="status">{t('records.loading')}</p>}
-      {capasQuery.isError && <p role="alert">{errorMessage(capasQuery.error)}</p>}
+      {capasQuery.isPending && <p role="status" className="precision-panel-body">{t('records.loading')}</p>}
+      {capasQuery.isError && <p role="alert" className="precision-panel-body">{errorMessage(capasQuery.error)}</p>}
       <nav className="capa-list" aria-label={t('capa.heading')} aria-busy={capasQuery.isFetching}>
-        {capasQuery.isSuccess && records.length === 0 && <div className="record-list-empty"><p>{t('records.empty')}</p></div>}
+        {capasQuery.isSuccess && records.length === 0 && (
+          <div className="precision-panel-body">
+            <div className="record-list-empty">
+              <span className="empty-illustration" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 11l3 3L22 4" /><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" /></svg>
+              </span>
+              <p>{t('records.empty')}</p>
+              <small>{t('capa.emptyHint')}</small>
+            </div>
+          </div>
+        )}
         {records.map((item) => (
-          <button type="button" key={item.id} disabled={busy} aria-current={item.id === selectedId}
+          <button type="button" key={item.id} aria-label={item.title} disabled={busy} aria-current={item.id === selectedId}
             onClick={() => {
               setCreating(false)
               setSelectedId(item.id)
               setError(null)
             }}>
-            {item.title}
+            <span className="record-row-main">
+              <span className="record-row-title">{item.title}</span>
+              {item.metric && <span className="record-row-code" aria-hidden="true">{item.metric}</span>}
+            </span>
+            <span className="record-row-end" aria-hidden="true">
+              {item.dueDate && (
+                <span className="record-row-meta">
+                  {item.dueDate.length >= 10 && item.dueDate.includes('T') ? item.dueDate.slice(0, 10) : item.dueDate}
+                </span>
+              )}
+              <svg className="record-row-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 18 6-6-6-6" /></svg>
+            </span>
           </button>
         ))}
       </nav>

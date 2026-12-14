@@ -1,4 +1,6 @@
+import { ShieldAlert, ShieldCheck } from 'lucide-react'
 import { useTranslation } from '@/shared/i18n'
+import { Button } from '@/components/ui/button'
 
 export interface ClosureGateProps {
   blockers: string[]
@@ -10,20 +12,29 @@ export interface ClosureGateProps {
 export function ClosureGate({ blockers, actionLabel, disabled, onConfirm }: ClosureGateProps) {
   const { t } = useTranslation()
   return (
-    <section className="closure-gate">
-      <h3>{t('events.closure.title')}</h3>
+    <section className="closure-gate flex flex-col gap-3">
+      <h3 className="m-0 flex items-center gap-1.5 text-xs font-semibold">
+        {blockers.length > 0 ? (
+          <ShieldAlert aria-hidden="true" className="h-3.5 w-3.5 text-[var(--blocked)]" />
+        ) : (
+          <ShieldCheck aria-hidden="true" className="h-3.5 w-3.5 text-[var(--verified)]" />
+        )}
+        {t('events.closure.title')}
+      </h3>
       {blockers.length > 0 ? (
-        <ul className="closure-blockers">
+        <ul className="closure-blockers !m-0">
           {blockers.map((blocker) => (
             <li key={blocker}>{blocker}</li>
           ))}
         </ul>
       ) : (
-        <p>{t('events.closure.clear')}</p>
+        <p className="m-0 text-xs text-[var(--verified)]">{t('events.closure.clear')}</p>
       )}
-      <button type="button" disabled={disabled} onClick={onConfirm}>
-        {actionLabel}
-      </button>
+      <div className="flex justify-end pt-1">
+        <Button type="button" size="sm" disabled={disabled} onClick={onConfirm}>
+          {actionLabel}
+        </Button>
+      </div>
     </section>
   )
 }

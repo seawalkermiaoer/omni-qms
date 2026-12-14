@@ -1,8 +1,11 @@
 import { useState } from 'react'
+import { Send } from 'lucide-react'
 import { translateError, useTranslation } from '@/shared/i18n'
 import { DraftActions } from '@/shared/components/DraftActions'
 import { useDraftState } from '@/shared/lib/useDraftState'
 import type { AuthorizationKind, ContainmentActionType } from '@/shared/types'
+import { Button } from '@/components/ui/button'
+import { CustomSelect } from '@/components/ui/custom-select'
 
 export const containmentActionTypes: ContainmentActionType[] = [
   'LOT_HOLD',
@@ -117,107 +120,99 @@ export function ContainmentForm({ draftScope, onSubmit }: ContainmentFormProps) 
   }
 
   return (
-    <section className="containment-form" data-draft-form>
-      <h3>{t('containment.submit')}</h3>
+    <section className="containment-form flex flex-col gap-4" data-draft-form>
+      <h3 className="m-0 text-sm font-semibold">{t('containment.submit')}</h3>
       {error !== null && <p role="alert">{t(error)}</p>}
       {failure !== null && <p role="alert">{translateError(failure.cause, 'workbench.containmentFailed')}</p>}
 
-      <fieldset disabled={busy}>
-      <label htmlFor="containment-action-type">{t('containment.actionType')}</label>
-      <select
-        id="containment-action-type"
-        value={actionType}
-        onChange={(event) => setValues({ ...values, actionType: event.target.value as ContainmentActionType })}
-      >
-        {containmentActionTypes.map((type) => (
-          <option key={type} value={type}>
-            {t(`containment.actionType.${type}`)}
-          </option>
-        ))}
-      </select>
+      <fieldset disabled={busy} className="grid gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="containment-action-type" className="!m-0">{t('containment.actionType')}</label>
+            <CustomSelect
+              id="containment-action-type"
+              disabled={busy}
+              value={actionType}
+              onChange={(next) => setValues({ ...values, actionType: next as ContainmentActionType })}
+              options={containmentActionTypes.map((type) => ({
+                value: type,
+                label: t(`containment.actionType.${type}`),
+              }))}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="containment-target-system" className="!m-0">{t('containment.targetSystem')}</label>
+            <input id="containment-target-system" type="text" className="ui-compact-input" value={targetSourceSystem}
+              onChange={(event) => setValues({ ...values, targetSourceSystem: event.target.value })} />
+          </div>
+        </div>
 
-      <label htmlFor="containment-hold-reason">{t('containment.holdReason')}</label>
-      <input
-        id="containment-hold-reason"
-        type="text"
-        value={holdReason}
-        onChange={(event) => setValues({ ...values, holdReason: event.target.value })}
-      />
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="containment-hold-reason" className="!m-0">{t('containment.holdReason')}</label>
+          <input id="containment-hold-reason" type="text" className="ui-compact-input" value={holdReason}
+            onChange={(event) => setValues({ ...values, holdReason: event.target.value })} />
+        </div>
 
-      <label htmlFor="containment-target-system">{t('containment.targetSystem')}</label>
-      <input
-        id="containment-target-system"
-        type="text"
-        value={targetSourceSystem}
-        onChange={(event) => setValues({ ...values, targetSourceSystem: event.target.value })}
-      />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="containment-target-ref" className="!m-0">{t('containment.targetRef')}</label>
+            <input id="containment-target-ref" type="text" className="ui-compact-input" value={targetRef}
+              onChange={(event) => setValues({ ...values, targetRef: event.target.value })} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="containment-target-version" className="!m-0">{t('containment.targetVersion')}</label>
+            <input id="containment-target-version" type="text" className="ui-compact-input" value={targetVersion}
+              onChange={(event) => setValues({ ...values, targetVersion: event.target.value })} />
+          </div>
+        </div>
 
-      <label htmlFor="containment-target-ref">{t('containment.targetRef')}</label>
-      <input
-        id="containment-target-ref"
-        type="text"
-        value={targetRef}
-        onChange={(event) => setValues({ ...values, targetRef: event.target.value })}
-      />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="containment-authorization-kind" className="!m-0">{t('containment.authorizationKind')}</label>
+            <CustomSelect
+              id="containment-authorization-kind"
+              disabled={busy}
+              value={authorizationKind}
+              onChange={(next) => setValues({ ...values, authorizationKind: next as AuthorizationKind })}
+              options={authorizationKinds.map((kind) => ({
+                value: kind,
+                label: t(`containment.authorizationKind.${kind}`),
+              }))}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="containment-authorization-reference" className="!m-0">{t('containment.authorizationReference')}</label>
+            <input id="containment-authorization-reference" type="text" className="ui-compact-input" value={authorizationReference}
+              onChange={(event) => setValues({ ...values, authorizationReference: event.target.value })} />
+          </div>
+        </div>
 
-      <label htmlFor="containment-target-version">{t('containment.targetVersion')}</label>
-      <input
-        id="containment-target-version"
-        type="text"
-        value={targetVersion}
-        onChange={(event) => setValues({ ...values, targetVersion: event.target.value })}
-      />
-
-      <label htmlFor="containment-authorization-kind">{t('containment.authorizationKind')}</label>
-      <select
-        id="containment-authorization-kind"
-        value={authorizationKind}
-        onChange={(event) => setValues({ ...values, authorizationKind: event.target.value as AuthorizationKind })}
-      >
-        {authorizationKinds.map((kind) => (
-          <option key={kind} value={kind}>
-            {t(`containment.authorizationKind.${kind}`)}
-          </option>
-        ))}
-      </select>
-
-      <label htmlFor="containment-authorization-reference">{t('containment.authorizationReference')}</label>
-      <input
-        id="containment-authorization-reference"
-        type="text"
-        value={authorizationReference}
-        onChange={(event) => setValues({ ...values, authorizationReference: event.target.value })}
-      />
-
-      <label htmlFor="containment-quantity">{t('containment.quantity')}</label>
-      <input
-        id="containment-quantity"
-        type="number"
-        value={quantity}
-        onChange={(event) => setValues({ ...values, quantity: event.target.value })}
-      />
-
-      <label htmlFor="containment-unit">{t('containment.unit')}</label>
-      <input
-        id="containment-unit"
-        type="text"
-        value={unit}
-        onChange={(event) => setValues({ ...values, unit: event.target.value })}
-      />
-
-      <label htmlFor="containment-deadline">{t('containment.deadline')}</label>
-      <input
-        id="containment-deadline"
-        type="text"
-        value={deadlineAt}
-        onChange={(event) => setValues({ ...values, deadlineAt: event.target.value })}
-      />
-
-      <DraftActions draft={draft} busy={busy} />
-      <button type="button" disabled={busy} onClick={() => void submit()}>
-        {t('containment.submit')}
-      </button>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="containment-quantity" className="!m-0">{t('containment.quantity')}</label>
+            <input id="containment-quantity" type="number" className="ui-compact-input" value={quantity}
+              onChange={(event) => setValues({ ...values, quantity: event.target.value })} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="containment-unit" className="!m-0">{t('containment.unit')}</label>
+            <input id="containment-unit" type="text" className="ui-compact-input" value={unit}
+              onChange={(event) => setValues({ ...values, unit: event.target.value })} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="containment-deadline" className="!m-0">{t('containment.deadline')}</label>
+            <input id="containment-deadline" type="text" className="ui-compact-input" value={deadlineAt}
+              onChange={(event) => setValues({ ...values, deadlineAt: event.target.value })} />
+          </div>
+        </div>
       </fieldset>
+
+      <div className="record-form-actions">
+        <DraftActions draft={draft} busy={busy} />
+        <Button type="button" size="sm" disabled={busy} onClick={() => void submit()}>
+          <Send aria-hidden="true" className="h-3.5 w-3.5" />
+          {t('containment.submit')}
+        </Button>
+      </div>
     </section>
   )
 }

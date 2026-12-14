@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { Check } from 'lucide-react'
 import { z } from 'zod'
 import { ApiError } from '@/shared/api/client'
 import type { CreateEventFromSourceInput } from '@/shared/api/data'
@@ -6,6 +7,7 @@ import { DraftActions } from '@/shared/components/DraftActions'
 import { useDraftState } from '@/shared/lib/useDraftState'
 import { useTranslation } from '@/shared/i18n'
 import type { ActorType } from '@/shared/types'
+import { Button } from '@/components/ui/button'
 
 export interface EventCreateFormProps {
   actorType: ActorType
@@ -58,31 +60,50 @@ export function EventCreateForm({ actorType, onSubmit, busy = false }: EventCrea
   }
 
   return (
-    <form data-draft-form className="event-create-form" onSubmit={(event) => { event.preventDefault(); void handleSubmit() }}>
-      <p id="event-create-source-hint">{t('events.create.sourceHint')}</p>
-      <p id="event-create-rule-hint">{t('events.create.ruleHint')}</p>
+    <form data-draft-form className="event-create-form flex flex-col gap-4" onSubmit={(event) => { event.preventDefault(); void handleSubmit() }}>
+      <div className="form-callout">
+        <p id="event-create-source-hint">{t('events.create.sourceHint')}</p>
+        <p id="event-create-rule-hint">{t('events.create.ruleHint')}</p>
+      </div>
       {!canCreate && <p role="alert">{t('events.create.agentDenied')}</p>}
       {errors.length > 0 && <ul role="alert">{errors.map((key) => <li key={key}>{t(key)}</li>)}</ul>}
       {failure && <p role="alert">{t(failure.key)}{failure.code ? t('events.create.errorCode', { code: failure.code }) : ''}</p>}
-      <fieldset disabled={disabled}>
-        <label htmlFor="event-create-source">{t('events.create.sourceRecordId')}</label>
-        <input id="event-create-source" type="text" aria-describedby="event-create-source-hint"
-          value={values.sourceRecordId} onChange={(event) => update('sourceRecordId', event.target.value)} />
-        <label htmlFor="event-create-rule">{t('events.create.ruleId')}</label>
-        <input id="event-create-rule" type="text" aria-describedby="event-create-rule-hint"
-          value={values.ruleId} onChange={(event) => update('ruleId', event.target.value)} />
-        <label htmlFor="event-create-title">{t('events.create.title')}</label>
-        <input id="event-create-title" type="text"
-          value={values.title} onChange={(event) => update('title', event.target.value)} />
-        <label htmlFor="event-create-severity">{t('events.create.severity')}</label>
-        <input id="event-create-severity" type="text"
-          value={values.severity} onChange={(event) => update('severity', event.target.value)} />
-        <label htmlFor="event-create-description">{t('events.description')}</label>
-        <textarea id="event-create-description"
-          value={values.description} onChange={(event) => update('description', event.target.value)} />
+      <fieldset disabled={disabled} className="grid gap-3">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="event-create-source" className="!m-0">{t('events.create.sourceRecordId')}</label>
+          <input id="event-create-source" type="text" className="ui-compact-input" aria-describedby="event-create-source-hint"
+            value={values.sourceRecordId} onChange={(event) => update('sourceRecordId', event.target.value)} />
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="event-create-rule" className="!m-0">{t('events.create.ruleId')}</label>
+            <input id="event-create-rule" type="text" className="ui-compact-input" aria-describedby="event-create-rule-hint"
+              value={values.ruleId} onChange={(event) => update('ruleId', event.target.value)} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="event-create-severity" className="!m-0">{t('events.create.severity')}</label>
+            <input id="event-create-severity" type="text" className="ui-compact-input"
+              value={values.severity} onChange={(event) => update('severity', event.target.value)} />
+          </div>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="event-create-title" className="!m-0">{t('events.create.title')}</label>
+          <input id="event-create-title" type="text" className="ui-compact-input"
+            value={values.title} onChange={(event) => update('title', event.target.value)} />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="event-create-description" className="!m-0">{t('events.description')}</label>
+          <textarea id="event-create-description" className="ui-compact-textarea"
+            value={values.description} onChange={(event) => update('description', event.target.value)} />
+        </div>
       </fieldset>
-      <DraftActions draft={draft} busy={disabled} />
-      <button type="submit" disabled={disabled}>{t('events.create.submit')}</button>
+      <div className="record-form-actions">
+        <DraftActions draft={draft} busy={disabled} />
+        <Button type="submit" size="sm" disabled={disabled}>
+          <Check aria-hidden="true" className="h-3.5 w-3.5" />
+          {t('events.create.submit')}
+        </Button>
+      </div>
     </form>
   )
 }

@@ -2,9 +2,36 @@ import { useQuery } from '@tanstack/react-query'
 import { formatDateTime, formatNumber, useTranslation } from '@/shared/i18n'
 import type { QmsDataApi } from '@/shared/api/data'
 import type { SourceFreshness } from '@/shared/types'
+import { Badge } from '@/components/ui/badge'
 
 export interface SourceFreshnessSectionProps {
   api: QmsDataApi
+}
+
+function freshnessVariant(status: string): 'success' | 'warning' | 'destructive' | 'default' {
+  switch (status) {
+    case 'FRESH':
+      return 'success'
+    case 'STALE':
+      return 'destructive'
+    case 'NEVER':
+      return 'warning'
+    default:
+      return 'default'
+  }
+}
+
+function riskVariant(level: string): 'destructive' | 'warning' | 'info' | 'default' {
+  switch (level) {
+    case 'HIGH':
+      return 'destructive'
+    case 'MEDIUM':
+      return 'warning'
+    case 'LOW':
+      return 'info'
+    default:
+      return 'default'
+  }
 }
 
 export function SourceFreshnessSection({ api }: SourceFreshnessSectionProps) {
@@ -61,16 +88,32 @@ export function SourceFreshnessSection({ api }: SourceFreshnessSectionProps) {
             <tbody>
               {items.map((item) => (
                 <tr key={item.sourceSystem}>
-                  <td>{item.sourceSystem}</td>
-                  <td>{t(`sync.status.${item.status}`, { defaultValue: item.status })}</td>
-                  <td>{item.lastIngestedAt === null ? t('sync.status.NEVER') : formatDateTime(item.lastIngestedAt)}</td>
-                  <td>{limitLabel(item)}</td>
-                  <td>{item.unreconciledRuns.length === 0 ? t('sync.none') : item.unreconciledRuns.join(t('sync.listSeparator'))}</td>
-                  <td>{item.responsibility === null
-                    ? t('sync.noResponsibility')
-                    : t(`sync.risk.${item.responsibility.riskLevel}`, { defaultValue: item.responsibility.riskLevel })}</td>
-                  <td>{item.responsibility === null ? '—' : `${item.responsibility.businessOwner} / ${item.responsibility.interfaceOwner}`}</td>
-                  <td>{escalationLabel(item)}</td>
+                  <td className="whitespace-nowrap font-mono font-semibold text-[var(--ink)]">{item.sourceSystem}</td>
+                  <td className="whitespace-nowrap">
+                    <Badge variant={freshnessVariant(item.status)}>
+                      {t(`sync.status.${item.status}`, { defaultValue: item.status })}
+                    </Badge>
+                  </td>
+                  <td className="whitespace-nowrap font-mono text-xs text-[var(--slate)]">
+                    {item.lastIngestedAt === null ? t('sync.status.NEVER') : formatDateTime(item.lastIngestedAt)}
+                  </td>
+                  <td className="whitespace-nowrap font-mono text-xs text-[var(--slate)]">{limitLabel(item)}</td>
+                  <td className="font-mono text-xs text-[var(--slate)]">
+                    {item.unreconciledRuns.length === 0 ? t('sync.none') : item.unreconciledRuns.join(t('sync.listSeparator'))}
+                  </td>
+                  <td className="whitespace-nowrap">
+                    {item.responsibility === null ? (
+                      <Badge variant="outline">{t('sync.noResponsibility')}</Badge>
+                    ) : (
+                      <Badge variant={riskVariant(item.responsibility.riskLevel)}>
+                        {t(`sync.risk.${item.responsibility.riskLevel}`, { defaultValue: item.responsibility.riskLevel })}
+                      </Badge>
+                    )}
+                  </td>
+                  <td className="text-xs text-[var(--slate)]">
+                    {item.responsibility === null ? '—' : `${item.responsibility.businessOwner} / ${item.responsibility.interfaceOwner}`}
+                  </td>
+                  <td className="text-xs text-[var(--slate)]">{escalationLabel(item)}</td>
                 </tr>
               ))}
             </tbody>
