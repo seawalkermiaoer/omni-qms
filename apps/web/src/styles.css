@@ -1152,7 +1152,6 @@ textarea:focus-visible {
 .workbench-main {
   min-width: 0;
   width: 100%;
-  max-width: 1440px;
   padding: 1.65rem 2.15rem 3.5rem;
 }
 

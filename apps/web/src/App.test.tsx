@@ -144,6 +144,14 @@ describe('应用外壳', () => {
     expect((Math.max(light, dark) + 0.05) / (Math.min(light, dark) + 0.05)).toBeGreaterThanOrEqual(4.5)
   })
 
+  it('主内容区在宽屏下铺满可用宽度而不留下右侧空白', () => {
+    const styles = readFileSync('src/styles.css', 'utf8')
+    const baseRule = styles.match(/^\.workbench-main\s*\{([^}]*)\}/m)?.[1] ?? ''
+    expect(baseRule).not.toBe('')
+    const maxWidth = baseRule.match(/max-width\s*:\s*([^;]+);/)?.[1]?.trim()
+    expect(maxWidth === undefined || maxWidth === 'none').toBe(true)
+  })
+
   it('顶部栏高度变化时更新侧栏偏移，并在卸载后停止观察', async () => {
     let height = 140
     let notify = () => {}
