@@ -3,6 +3,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) ;;
+  *) exec bash "$ROOT/scripts/e2e-acceptance-docker.sh" "$@" ;;
+esac
 export PATH="/c/Program Files/nodejs:$ROOT/.tools/cargo/bin:$PATH"
 export RUSTUP_HOME="$ROOT/.tools/rustup"
 export CARGO_HOME="$ROOT/.tools/cargo"

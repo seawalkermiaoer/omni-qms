@@ -60,7 +60,7 @@ export interface ReplayOutboxInput {
 }
 
 export interface QmsDataApi {
-  listEvents(): Promise<QualityEvent[]>
+  listEvents(siteId?: string): Promise<QualityEvent[]>
   createEventFromSource(input: CreateEventFromSourceInput): Promise<QualityEvent>
   getEvent(eventId: string): Promise<QualityEvent>
   reviseEvent(input: ReviseEventInput): Promise<void>

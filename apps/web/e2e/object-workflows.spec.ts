@@ -96,7 +96,7 @@ test('变更控制：培训守卫拦截发布，合格后以 RELEASE 签署生�
   await objects(page).getByLabel('关联记录').selectOption(String(training.id))
   await objects(page).getByRole('button', { name: '添加关联' }).click()
   await expect(objects(page).getByRole('list', { name: '已关联记录' })).toContainText(
-    `培训记录 · ${training.id}`,
+    new RegExp(`培训记录\\s*·\\s*${training.id}`),
   )
 
   await objects(page).getByLabel('变更原因').fill('ready for review')
@@ -182,7 +182,7 @@ test('变更控制：培训守卫拦截发布，合格后以 RELEASE 签署生�
   await expect(objects(page).getByRole('list', { name: 'Signatures', exact: true })).toContainText('Approval')
   await expect(objects(page).getByRole('list', { name: 'Signatures', exact: true })).toContainText('Release')
   await expect(objects(page).getByRole('list', { name: 'Linked records', exact: true }))
-    .toContainText(`Training records · ${training.id}`)
+    .toContainText(new RegExp(`Training records\\s*·\\s*${training.id}`))
 })
 
 test('风险接受：没有理由被拒，补齐理由后以 APPROVAL 签署接受', async ({ page }) => {
@@ -210,6 +210,7 @@ test('风险接受：没有理由被拒，补齐理由后以 APPROVAL 签署接�
   await expect(objects(page).locator('dialog[open]').getByRole('alert')).toContainText('RISK_ACCEPTANCE_REASON_REQUIRED')
   await expect(objects(page).getByText(/^状态 已评估 · 版本 2$/)).toBeVisible()
 
+  await objects(page).getByRole('button', { name: '高级 JSON 编辑', exact: true }).click()
   await objects(page)
     .getByLabel('附加字段 JSON')
     .fill(JSON.stringify({ acceptance_reason: 'residual risk accepted by the QA manager' }))

@@ -6,6 +6,7 @@
 
 pub mod auth;
 pub mod config;
+pub mod crypto;
 pub mod db;
 pub mod error;
 pub mod middleware;
@@ -13,11 +14,12 @@ pub mod openapi;
 pub mod outbox_worker;
 pub mod routes;
 pub mod seed;
+pub mod sso;
 pub mod state;
 pub mod storage;
 pub mod tenant_admin;
 
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use axum::Router;
 
 use crate::state::AppState;
@@ -33,14 +35,51 @@ async fn openapi_document() -> axum::Json<serde_json::Value> {
 /// idempotency, then the routes.
 pub fn build_router(state: AppState) -> Router {
     use routes::{
-        acceptance, actors, attachments, audit, contract, contract_manufacturing, delegations,
-        delivery, events, exports, genealogy, interception, objects, outbox, platform,
-        qualification, quality, responsibility, retention, source, sync,
+        acceptance, actors, admin, attachments, audit, contract, contract_manufacturing,
+        delegations, delivery, events, exports, genealogy, interception, objects, outbox, platform,
+        qualification, quality, responsibility, retention, sites, source, sso, sync,
     };
 
     let api = Router::new()
+        .route("/platform/bootstrap", get(platform::bootstrap_handler))
         .route("/auth/login", post(platform::login_handler))
+        .route("/auth/logout", post(platform::logout_handler))
         .route("/auth/me", get(platform::me))
+        .route(
+            "/auth/signing-password",
+            put(platform::set_signing_password_handler),
+        )
+        .route("/auth/sso/{provider}/authorize", get(sso::authorize))
+        .route("/auth/sso/{provider}/callback", get(sso::callback))
+        .route("/auth/sso/exchange", post(sso::exchange_ticket))
+        .route("/sites", get(sites::list_visible_sites))
+        .route(
+            "/admin/branding",
+            get(admin::get_branding).put(admin::update_branding),
+        )
+        .route(
+            "/admin/sites",
+            get(sites::list_admin_sites).post(sites::create_site),
+        )
+        .route("/admin/sites/{id}", patch(sites::update_site))
+        .route("/admin/sso/providers", get(admin::list_sso_providers))
+        .route(
+            "/admin/sso/providers/{provider}",
+            put(admin::upsert_sso_provider),
+        )
+        .route(
+            "/admin/actors",
+            get(admin::list_admin_actors).post(admin::create_admin_actor),
+        )
+        .route("/admin/actors/{id}", patch(admin::update_admin_actor))
+        .route(
+            "/admin/actors/{id}/external-identities",
+            post(admin::bind_external_identity),
+        )
+        .route(
+            "/admin/actors/{id}/external-identities/{provider}",
+            delete(admin::unbind_external_identity),
+        )
         .route("/contracts/objects/{name}", get(platform::object_contract))
         .route("/documents", get(platform::list_documents))
         .route("/documents/{id}", get(platform::document_detail))

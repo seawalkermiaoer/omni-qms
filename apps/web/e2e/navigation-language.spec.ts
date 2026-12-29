@@ -147,7 +147,8 @@ test('暖白青绿主题的小字和菜单保持足够对比度', async ({ page 
   await setLanguage(page, 'en')
   const menu = page.getByRole('button', { name: 'Menu', exact: true })
   if (await menu.isVisible()) await menu.click()
-  const contrasts = await page.evaluate(() => {
+  await page.mouse.move(0, 0)
+  const measureContrasts = () => page.evaluate(() => {
     const luminance = (color: string) => {
       const channels = color.match(/[\d.]+/g)!.slice(0, 3).map(Number)
         .map((channel) => channel / 255)
@@ -157,7 +158,7 @@ test('暖白青绿主题的小字和菜单保持足够对比度', async ({ page 
     return ([
       ['.eyebrow', 'body'],
       ['.navigation-heading > span:first-child', '#business-navigation'],
-      ['.brand-mark', '.brand-mark'],
+      ['.brand strong', '.workbench-header'],
       ['.navigation-group a.active', '.navigation-group a.active'],
     ] as const).map(([foreground, background]) => {
       const text = getComputedStyle(document.querySelector(foreground)!).color
@@ -167,7 +168,8 @@ test('暖白青绿主题的小字和菜单保持足够对比度', async ({ page 
       return { foreground, text, surface, ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) }
     })
   })
-  for (const contrast of contrasts) {
+  await expect.poll(async () => (await measureContrasts()).every(c => c.ratio >= 4.5)).toBe(true)
+  for (const contrast of await measureContrasts()) {
     expect(contrast.ratio, JSON.stringify(contrast)).toBeGreaterThanOrEqual(4.5)
   }
   await expectNoHorizontalOverflow(page)

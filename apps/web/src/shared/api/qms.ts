@@ -25,7 +25,9 @@ export function createQmsApi(client: ApiClient): QmsApi {
         method: 'GET',
         schema: meResponseSchema,
       })
-      return body.actor
+      return { ...body.actor, branding: body.branding, site_scope: body.site_scope,
+        is_tenant_admin: body.is_tenant_admin, has_signing_password: body.has_signing_password,
+        has_login_password: body.has_login_password, auth_method: body.auth_method }
     },
   }
 }

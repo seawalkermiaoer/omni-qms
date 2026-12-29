@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useStandalone } from '@/shared/standalone'
 import {
   ArrowRight,
   ChevronRight,
@@ -82,6 +83,7 @@ function statusBadgeVariant(status: string): 'success' | 'warning' | 'destructiv
 
 export function ObjectsSection({ api, objectType: boundType }: ObjectsSectionProps) {
   const { t } = useTranslation()
+  const { siteId } = useStandalone()
   const typeLabel = (name: string) => t(`objectTypes.${name}`, { defaultValue: name })
   const statusLabel = (status: string) => t(`objects.status.${status}`, { defaultValue: status })
   const meaningLabel = (meaning: string) => t(`objects.meaning.${meaning}`, { defaultValue: meaning })
@@ -90,6 +92,7 @@ export function ObjectsSection({ api, objectType: boundType }: ObjectsSectionPro
   const [selectedType, setSelectedType] = useState<string | null>(null)
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
+  useEffect(() => { setSelectedRecordId(null) }, [siteId])
   const [password, setPassword] = useState('')
   const [pendingSignature, setPendingSignature] = useState<ObjectTransition | null>(null)
 
@@ -109,8 +112,8 @@ export function ObjectsSection({ api, objectType: boundType }: ObjectsSectionPro
   const [createValues, setCreateValues, createDraft] = useDraftState<Record<string, string>>(`objects:${objectType}:create`, {})
 
   const recordsQuery = useQuery({
-    queryKey: ['object-records', objectType],
-    queryFn: () => api.listRecords(objectType as string),
+    queryKey: siteId ? ['object-records', objectType, siteId] : ['object-records', objectType],
+    queryFn: () => siteId ? api.listRecords(objectType as string, siteId) : api.listRecords(objectType as string),
     enabled: objectType !== null,
   })
   const records = recordsQuery.data ?? []
@@ -164,7 +167,7 @@ export function ObjectsSection({ api, objectType: boundType }: ObjectsSectionPro
 
   const createMutation = useMutation({
     mutationFn: (payload: Record<string, unknown>) =>
-      api.createRecord({ objectType: objectType as string, payload }),
+      api.createRecord({ objectType: objectType as string, payload: siteId ? { ...payload, site_id: siteId } : payload }),
     onSuccess: async () => {
       setError(null)
       createDraft.clear()

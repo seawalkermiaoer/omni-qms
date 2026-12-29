@@ -3,7 +3,7 @@ import {
   DIRECTOR, QA, TENANT_B_QA, call, createEventFromSource, createSourceRecord,
   getEvent, inspectionPayload, loginApi, must, uniqueRef, type Session,
 } from './support/api'
-import { addRecord, closeRecordDrawer, loginAs, openBusinessPage, openEvent } from './support/ui'
+import { addRecord, closeRecordDrawer, loginAs, logoutFromWorkbench, openBusinessPage, openEvent } from './support/ui'
 
 // Independent of the frontend registry: omissions and ownership regressions must fail.
 const objectPages = [
@@ -194,6 +194,7 @@ test('本机创建草稿按对象隔离，刷新恢复，创建成功清理并�
   await expect(detail.locator('.object-record-payload')).toContainText(title)
   const editKey = draftKey(qa, `objects:ChangeControl:${created.id}:v1:edit`)
   await detail.getByLabel('Reason for change', { exact: true }).fill('review local edit draft')
+  await detail.getByRole('button', { name: 'Advanced JSON editor', exact: true }).click()
   await detail.getByLabel('Additional fields (JSON)', { exact: true }).fill('{"review_note":"draft retained"}')
   await detail.locator('.object-actions').getByRole('button', { name: 'Save draft', exact: true }).click()
   const editValue = { reason: 'review local edit draft', patchText: '{"review_note":"draft retained"}' }
@@ -204,6 +205,7 @@ test('本机创建草稿按对象隔离，刷新恢复，创建成功清理并�
   await expectListOnly(section)
   await record.click()
   await expect(detail.getByLabel('Reason for change', { exact: true })).toHaveValue(editValue.reason)
+  await detail.getByRole('button', { name: 'Advanced JSON editor', exact: true }).click()
   await expect(detail.getByLabel('Additional fields (JSON)', { exact: true })).toHaveValue(editValue.patchText)
   await detail.getByRole('button', { name: 'Move to Under review', exact: true }).click()
   await expect(detail.locator('.object-record-status')).toHaveText('Status Under review · Version 2')
@@ -555,7 +557,7 @@ test('本机草稿按租户与人员隔离，退出后原人员可恢复', async
   await closeRecordDrawer(drawer)
   await expect.poll(() => readDraft(page, draftKey(qa, scope))).toEqual({ value: { title: qaTitle } })
   for (const [credentials, session] of [[DIRECTOR, director], [TENANT_B_QA, tenantB]] as const) {
-    await page.getByRole('button', { name: '退出登录', exact: true }).click()
+    await logoutFromWorkbench(page)
     await loginAs(page, credentials)
     await openBusinessPage(page, '变更控制')
     await expect(section.getByText('已存草稿', { exact: true })).toHaveCount(0)
@@ -568,7 +570,7 @@ test('本机草稿按租户与人员隔离，退出后原人员可恢复', async
     await expect.poll(() => readDraft(page, draftKey(session, scope))).toEqual({ value: { title: ownTitle } })
     await expect.poll(() => readDraft(page, draftKey(qa, scope))).toEqual({ value: { title: qaTitle } })
   }
-  await page.getByRole('button', { name: '退出登录', exact: true }).click()
+  await logoutFromWorkbench(page)
   await loginAs(page)
   await openBusinessPage(page, '变更控制')
   drawer = await addRecord(section)

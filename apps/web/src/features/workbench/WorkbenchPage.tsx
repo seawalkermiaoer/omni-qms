@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Plus } from 'lucide-react'
+import { useStandalone } from '@/shared/standalone'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -69,7 +70,9 @@ export function WorkbenchPage({ api, actorType, mode = 'workbench' }: WorkbenchP
     return () => { mounted.current = false }
   }, [])
 
-  const eventsQuery = useQuery({ queryKey: ['events'], queryFn: () => api.listEvents() })
+  const { siteId } = useStandalone()
+  useEffect(() => { setSelectedId(null) }, [siteId])
+  const eventsQuery = useQuery({ queryKey: siteId ? ['events', siteId] : ['events'], queryFn: () => siteId ? api.listEvents(siteId) : api.listEvents() })
   const events = eventsQuery.data ?? []
   const activeId = selectedId
 

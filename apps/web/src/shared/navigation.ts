@@ -8,7 +8,7 @@ export const objectTypes = [
 export const NAVIGATION_COLLAPSED_KEY = 'qms.navigation.collapsed'
 export const NAVIGATION_COLLAPSED_GROUPS_KEY = 'qms.navigation.collapsedGroups'
 
-export const navigation = [
+export const navigation: { label: string; items: { path: string; label: string; icon: string; adminOnly?: boolean }[] }[] = [
   { label: 'nav.workbench', items: [{ path: '/', label: 'nav.workbench', icon: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z' }] },
   {
     label: 'nav.quality',
@@ -50,6 +50,7 @@ export const navigation = [
       { path: '/system/audit', label: 'nav.audit', icon: 'm10 13 4-4M8 16l-2 2a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0m2 1 2-2a4 4 0 0 1 6 6l-5 5a4 4 0 0 1-6 0' },
       { path: '/system/validation', label: 'nav.validation', icon: 'm12 2 3 2 4 1 1 4 2 3-2 3-1 4-4 1-3 2-3-2-4-1-1-4-2-3 2-3 1-4 4-1 3-2ZM8 12l3 3 5-6' },
       { path: '/system/sync', label: 'nav.sync', icon: 'M3 10a9 9 0 0 1 15-6l3 3M21 2v5h-5M21 14a9 9 0 0 1-15 6l-3-3M3 22v-5h5' },
+      { path: '/system/settings', label: 'standalone.settings', icon: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v3m0 14v3M2 12h3m14 0h3', adminOnly: true },
       { path: '/system/outbox', label: 'nav.outbox', icon: 'm22 2-7 20-4-9-9-4L22 2ZM11 13 22 2' },
     ],
   },

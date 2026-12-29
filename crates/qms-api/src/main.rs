@@ -1,7 +1,6 @@
 //! The OMNI-QMS HTTP server.
 //!
-//! Configuration comes from the environment only. The service makes no LLM
-//! calls and reaches no external network.
+//! Configuration comes from the environment; enterprise SSO uses outbound HTTPS.
 
 use std::net::SocketAddr;
 

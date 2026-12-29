@@ -58,7 +58,7 @@ test('技术黄金闭环 A—F 全部报告证据，且声明不替代客户真�
     expect(step.name.length).toBeGreaterThan(0)
     expect(step.self_test.length).toBeGreaterThan(0)
     expect(Object.keys(step.measurements).length).toBeGreaterThan(0)
-    expect(step.result, `step ${step.step}`).toBe('PASS')
+    expect(step.result, `step ${step.step}: ${JSON.stringify(step.measurements)}`).toBe('PASS')
   }
   expect(report.golden_loop_total).toBe(6)
   expect(report.golden_loop_passed).toBe(6)

@@ -1,0 +1,21 @@
+FROM rust:1-bookworm AS build
+WORKDIR /build
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+COPY vendor ./vendor
+COPY migrations ./migrations
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/build/target \
+    cargo build --locked --release -p qms-api --bins \
+    && mkdir /output && cp target/release/qms-api target/release/qms-admin target/release/qms-outbox-worker /output/
+
+FROM postgres:17-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 qms && useradd --uid 10001 --gid qms --no-create-home qms \
+    && mkdir -p /var/lib/qms/objects && chown -R qms:qms /var/lib/qms
+COPY --from=build /output/ /usr/local/bin/
+ENV QMS_PG_BIN=/usr/lib/postgresql/17/bin QMS_OBJECT_STORE_ROOT=/var/lib/qms/objects
+USER qms
+ENTRYPOINT []
+CMD ["qms-api"]

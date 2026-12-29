@@ -25,7 +25,7 @@ export class ApiError extends Error {
 }
 
 export interface RequestOptions<T> {
-  method: 'GET' | 'POST' | 'PATCH'
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
   body?: unknown
   idempotencyKey?: string
   ifMatch?: string
@@ -69,6 +69,9 @@ export function createApiClient({ baseUrl, getToken, fetchImpl = fetch }: ApiCli
           message: `请求失败（HTTP ${response.status}）`,
           request_id: response.headers.get('x-request-id') ?? 'unknown',
         })
+      }
+      if (parsedError.data.code === 'SIGNING_PASSWORD_NOT_SET' && typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('qms:signing-password-required'))
       }
       throw new ApiError(response.status, parsedError.data)
     }

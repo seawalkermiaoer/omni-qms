@@ -172,8 +172,8 @@ function mapOutbox(wire: ReturnType<typeof outboxWireSchema.parse>): OutboxMessa
 
 export function createQmsDataApi(client: ApiClient): QmsDataApi {
   return {
-    async listEvents() {
-      const body = await client.request('/api/v1/events?limit=100', {
+    async listEvents(siteId) {
+      const body = await client.request(`/api/v1/events?limit=100${siteId ? `&site_id=${encodeURIComponent(siteId)}` : ''}`, {
         method: 'GET',
         schema: eventListWireSchema,
       })

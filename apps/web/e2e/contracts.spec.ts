@@ -15,7 +15,7 @@ import {
   must,
   uniqueRef,
 } from './support/api'
-import { loginAs, openEvent } from './support/ui'
+import { loginAs, logoutFromWorkbench, openEvent } from './support/ui'
 
 for (const language of ['zh-CN', 'en'] as const) {
   test(`企业名称为必填，错误企业不能创建会话（${language}）`, async ({ page }) => {
@@ -245,7 +245,7 @@ test('身份只能来自服务端会话：请求头不得切换租户，跨租�
   expect((await (await firstActorResponse).json()).actor.tenant_id).toBe(qa.tenantId)
   await expect(page.locator('.event-list').getByRole('button', { name: String(draft.title), exact: true })).toBeVisible()
 
-  await page.getByRole('button', { name: '退出登录' }).click()
+  await logoutFromWorkbench(page)
   await expect(page.getByLabel('企业名称', { exact: true })).toHaveValue('')
   expect(await page.evaluate(() => sessionStorage.getItem('qms.session.token') === null)).toBe(true)
   const secondActorResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/auth/me')
@@ -260,7 +260,7 @@ test('身份只能来自服务端会话：请求头不得切换租户，跨租�
   if (!browserTenantBToken) throw new Error('Tenant B browser session was not persisted')
   expect((await call('GET', `/api/v1/events/${eventId}`, { token: browserTenantBToken })).status).toBe(404)
 
-  await page.getByRole('button', { name: '退出登录' }).click()
+  await logoutFromWorkbench(page)
   await loginAs(page)
   await expect(page.locator('.event-list').getByRole('button', { name: String(draft.title), exact: true })).toBeVisible()
 })

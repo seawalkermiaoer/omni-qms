@@ -94,7 +94,7 @@ test.describe('资质失效阻断审批', () => {
     await loginAs(page)
     await expect(page.getByText('事件列表载入失败')).toHaveCount(0)
     await openEvent(page, title)
-    await expect(page.locator('.status-cancelled')).toHaveText('已取消')
+    await expect(page.locator('.event-workbench .status-cancelled')).toHaveText('已取消')
   })
 
   test('过程类发现不会阻断任何人的审批', async () => {

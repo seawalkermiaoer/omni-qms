@@ -45,6 +45,9 @@ thiserror.workspace = true
 async-trait.workspace = true
 base64 = "0.22"
 url = "2.5"
+aes-gcm = "0.10"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 # Pinned: newer mio pulls windows-sys 0.61, whose .dll-suffixed link names the
 # vendored windows-link cannot resolve against the bundled windows-gnu toolchain.
 mio = "=1.0.1"

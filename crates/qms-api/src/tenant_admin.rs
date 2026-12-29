@@ -11,8 +11,11 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use crate::auth::{hash_password, hash_token};
+use crate::crypto::{sso_secret_aad, SecretCipher};
 use crate::db::{append_audit, AuditParams, Tx};
 use crate::error::{ApiError, ApiResult};
+use crate::routes::sites::validate_site_code;
+use crate::sso::SsoProviderKind;
 use qms_kernel::gate::Gate;
 
 /// Machine credentials must expire within 30 days; rotation is explicit.
@@ -553,4 +556,449 @@ pub async fn revoke_machine_token(
     .await?;
     tx.commit().await.map_err(database_error)?;
     Ok(())
+}
+
+// ------------------------------------------------ standalone CLI provisioning
+
+pub struct InitStandalone<'a> {
+    pub company_name: &'a str,
+    pub tenant_code: &'a str,
+    pub admin_email: &'a str,
+    pub admin_name: &'a str,
+    pub password: &'a str,
+    pub display_name: Option<&'a str>,
+    pub short_name: Option<&'a str>,
+    pub subtitle: Option<&'a str>,
+    pub logo_badge: Option<&'a str>,
+    pub default_site_code: &'a str,
+    pub default_site_name: &'a str,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct StandaloneInitialized {
+    pub tenant_id: Uuid,
+    pub admin_actor_id: Uuid,
+    pub default_site_id: Uuid,
+}
+
+pub struct SetBranding<'a> {
+    pub tenant_id: Uuid,
+    pub display_name: Option<&'a str>,
+    pub short_name: Option<&'a str>,
+    pub subtitle: Option<&'a str>,
+    pub logo_badge: Option<&'a str>,
+}
+
+pub struct UpsertSite<'a> {
+    pub tenant_id: Uuid,
+    pub code: &'a str,
+    pub name: &'a str,
+    pub short_name: Option<&'a str>,
+    pub status: &'a str,
+}
+
+pub struct ConfigureSso<'a> {
+    pub tenant_id: Uuid,
+    pub provider: &'a str,
+    pub enabled: bool,
+    pub display_name: Option<&'a str>,
+    pub client_id: &'a str,
+    pub client_secret: &'a str,
+    pub corp_id: Option<&'a str>,
+    pub agent_id: Option<&'a str>,
+    pub encryption_key_b64: &'a str,
+    pub api_base_url: Option<&'a str>,
+}
+
+fn opt_trimmed(value: Option<&str>, name: &str, max_len: usize) -> ApiResult<Option<String>> {
+    match value {
+        None => Ok(None),
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                Ok(None)
+            } else if trimmed.chars().count() > max_len || trimmed.chars().any(char::is_control) {
+                Err(ApiError::validation(format!(
+                    "{name} must be at most {max_len} printable characters"
+                )))
+            } else {
+                Ok(Some(trimmed.to_string()))
+            }
+        }
+    }
+}
+
+/// Atomically initializes a standalone single-tenant deployment with enterprise
+/// branding, a default factory site, and the initial `TENANT_ADMIN` account.
+pub async fn init_standalone(
+    pool: &PgPool,
+    request: InitStandalone<'_>,
+) -> ApiResult<StandaloneInitialized> {
+    let tenant_id = Uuid::new_v4();
+    let admin_actor_id = Uuid::new_v4();
+    let default_site_id = Uuid::new_v4();
+    let (mut tx, principal) = begin_admin(pool, tenant_id).await?;
+
+    let company_name = field(request.company_name, "company-name")?;
+    let tenant_code = field(request.tenant_code, "tenant-code")?;
+    let site_code = validate_site_code(request.default_site_code)?;
+    let site_name = field(request.default_site_name, "default-site-name")?;
+    validate_password(request.password)?;
+
+    let display_name = opt_trimmed(request.display_name, "display-name", 120)?
+        .or_else(|| Some(company_name.to_string()));
+    let short_name = opt_trimmed(request.short_name, "short-name", 48)?;
+    let subtitle = opt_trimmed(request.subtitle, "subtitle", 160)?;
+    let logo_badge = opt_trimmed(request.logo_badge, "logo-badge", 16)?;
+
+    sqlx::query("LOCK TABLE tenants IN EXCLUSIVE MODE")
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+    let populated: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM tenants)")
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(database_error)?;
+    if populated {
+        return Err(ApiError::conflict(
+            "STANDALONE_ALREADY_INITIALIZED",
+            "standalone initialization requires an empty instance",
+        ));
+    }
+
+    sqlx::query(
+        "INSERT INTO tenants (id, code, name, status, is_demo)
+         VALUES ($1, $2, $3, 'ACTIVE', false)",
+    )
+    .bind(tenant_id)
+    .bind(tenant_code)
+    .bind(company_name)
+    .execute(&mut *tx)
+    .await
+    .map_err(database_error)?;
+
+    sqlx::query(
+        "INSERT INTO tenant_branding (tenant_id, display_name, short_name, subtitle, logo_badge)
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(tenant_id)
+    .bind(&display_name)
+    .bind(&short_name)
+    .bind(&subtitle)
+    .bind(&logo_badge)
+    .execute(&mut *tx)
+    .await
+    .map_err(database_error)?;
+
+    sqlx::query(
+        "INSERT INTO sites (id, tenant_id, code, name, status)
+         VALUES ($1, $2, $3, $4, 'ACTIVE')",
+    )
+    .bind(default_site_id)
+    .bind(tenant_id)
+    .bind(&site_code)
+    .bind(site_name)
+    .execute(&mut *tx)
+    .await
+    .map_err(database_error)?;
+
+    let roles = vec!["TENANT_ADMIN".to_string()];
+    let actor = CreateActor {
+        tenant_id,
+        name: request.admin_name,
+        email: request.admin_email,
+        kind: "HUMAN",
+        max_gate: "G0",
+        roles: &roles,
+        source_systems: &[],
+        password: Some(request.password),
+    };
+    insert_actor(&mut tx, admin_actor_id, &actor).await?;
+
+    audit(
+        &mut tx,
+        &principal,
+        audit_params(
+            tenant_id,
+            "STANDALONE_INITIALIZED",
+            json!({
+                "company_name": company_name,
+                "tenant_code": tenant_code,
+                "display_name": display_name,
+                "default_site_code": site_code,
+                "initial_admin_actor_id": admin_actor_id,
+            }),
+        )
+        .object("TENANT", tenant_id),
+    )
+    .await?;
+
+    tx.commit().await.map_err(database_error)?;
+    Ok(StandaloneInitialized {
+        tenant_id,
+        admin_actor_id,
+        default_site_id,
+    })
+}
+
+/// Creates a human or machine actor with optional `site_scope` and optional SSO-only mode.
+pub async fn create_actor_scoped(
+    pool: &PgPool,
+    actor: CreateActor<'_>,
+    site_scope: &[String],
+    sso_only: bool,
+) -> ApiResult<Uuid> {
+    let (mut tx, principal) = begin_admin(pool, actor.tenant_id).await?;
+    let (status, _) = lock_tenant(&mut tx, actor.tenant_id).await?;
+    require_active(&status)?;
+    let mut validated_sites = Vec::with_capacity(site_scope.len());
+    for code in site_scope {
+        let valid = validate_site_code(code)?;
+        if !validated_sites.iter().any(|s| s == &valid) {
+            validated_sites.push(valid);
+        }
+    }
+
+    let actor_id = Uuid::new_v4();
+    if actor.kind == "HUMAN" && sso_only {
+        let name = field(actor.name, "name")?;
+        let email = email(actor.email)?;
+        let gate = Gate::parse(actor.max_gate)
+            .ok_or_else(|| ApiError::validation("max-gate must be G0, G1, G2 or G3"))?;
+        let roles = identifiers(actor.roles, "roles")?;
+        let source_systems = identifiers(actor.source_systems, "source-systems")?;
+        sqlx::query(
+            "INSERT INTO actors
+             (id, tenant_id, kind, display_name, email, max_gate, roles,
+              allowed_source_systems, site_scope, is_demo, active)
+             VALUES ($1, $2, 'HUMAN', $3, $4, $5, $6, $7, $8, false, true)",
+        )
+        .bind(actor_id)
+        .bind(actor.tenant_id)
+        .bind(name)
+        .bind(email)
+        .bind(gate.as_str())
+        .bind(&roles)
+        .bind(&source_systems)
+        .bind(&validated_sites)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+    } else {
+        insert_actor(&mut tx, actor_id, &actor).await?;
+        if !validated_sites.is_empty() {
+            sqlx::query("UPDATE actors SET site_scope = $3 WHERE tenant_id = $1 AND id = $2")
+                .bind(actor.tenant_id)
+                .bind(actor_id)
+                .bind(&validated_sites)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+        }
+    }
+
+    audit(
+        &mut tx,
+        &principal,
+        audit_params(
+            actor.tenant_id,
+            "ACTOR_CREATED",
+            json!({
+                "actor_id": actor_id,
+                "kind": actor.kind,
+                "max_gate": actor.max_gate,
+                "roles": identifiers(actor.roles, "roles")?,
+                "source_systems": identifiers(actor.source_systems, "source-systems")?,
+                "site_scope": validated_sites,
+                "sso_only": sso_only,
+            }),
+        )
+        .object("ACTOR", actor_id),
+    )
+    .await?;
+
+    tx.commit().await.map_err(database_error)?;
+    Ok(actor_id)
+}
+
+/// Upserts `tenant_branding` for a tenant via `qms-admin`.
+pub async fn set_branding(pool: &PgPool, request: SetBranding<'_>) -> ApiResult<()> {
+    let (mut tx, principal) = begin_admin(pool, request.tenant_id).await?;
+    lock_tenant(&mut tx, request.tenant_id).await?;
+    let display_name = opt_trimmed(request.display_name, "display-name", 120)?;
+    let short_name = opt_trimmed(request.short_name, "short-name", 48)?;
+    let subtitle = opt_trimmed(request.subtitle, "subtitle", 160)?;
+    let logo_badge = opt_trimmed(request.logo_badge, "logo-badge", 16)?;
+
+    sqlx::query(
+        "INSERT INTO tenant_branding (tenant_id, display_name, short_name, subtitle, logo_badge, updated_at)
+         VALUES ($1, $2, $3, $4, $5, now())
+         ON CONFLICT (tenant_id) DO UPDATE
+            SET display_name = EXCLUDED.display_name,
+                short_name = EXCLUDED.short_name,
+                subtitle = EXCLUDED.subtitle,
+                logo_badge = EXCLUDED.logo_badge,
+                updated_at = now()",
+    )
+    .bind(request.tenant_id)
+    .bind(&display_name)
+    .bind(&short_name)
+    .bind(&subtitle)
+    .bind(&logo_badge)
+    .execute(&mut *tx)
+    .await
+    .map_err(database_error)?;
+
+    audit(
+        &mut tx,
+        &principal,
+        audit_params(
+            request.tenant_id,
+            "TENANT_BRANDING_UPDATED",
+            json!({
+                "display_name": display_name,
+                "short_name": short_name,
+                "subtitle": subtitle,
+                "logo_badge": logo_badge,
+            }),
+        )
+        .object("TENANT_BRANDING", request.tenant_id),
+    )
+    .await?;
+
+    tx.commit().await.map_err(database_error)?;
+    Ok(())
+}
+
+/// Creates or updates a factory/site row via `qms-admin`.
+pub async fn upsert_site(pool: &PgPool, request: UpsertSite<'_>) -> ApiResult<Uuid> {
+    let (mut tx, principal) = begin_admin(pool, request.tenant_id).await?;
+    let (status, _) = lock_tenant(&mut tx, request.tenant_id).await?;
+    require_active(&status)?;
+    let code = validate_site_code(request.code)?;
+    let name = field(request.name, "name")?;
+    let short_name = opt_trimmed(request.short_name, "short-name", 64)?;
+    let site_status = request.status.trim().to_ascii_uppercase();
+    if !matches!(site_status.as_str(), "ACTIVE" | "INACTIVE") {
+        return Err(ApiError::validation("status must be ACTIVE or INACTIVE"));
+    }
+
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO sites (id, tenant_id, code, name, short_name, status, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, now())
+         ON CONFLICT (tenant_id, code) DO UPDATE
+            SET name = EXCLUDED.name,
+                short_name = EXCLUDED.short_name,
+                status = EXCLUDED.status,
+                updated_at = now()
+         RETURNING id",
+    )
+    .bind(Uuid::new_v4())
+    .bind(request.tenant_id)
+    .bind(&code)
+    .bind(name)
+    .bind(&short_name)
+    .bind(&site_status)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(database_error)?;
+
+    audit(
+        &mut tx,
+        &principal,
+        audit_params(
+            request.tenant_id,
+            "SITE_UPSERTED",
+            json!({ "code": code, "name": name, "status": site_status }),
+        )
+        .object("SITE", id),
+    )
+    .await?;
+
+    tx.commit().await.map_err(database_error)?;
+    Ok(id)
+}
+
+/// Configures an encrypted SSO provider via `qms-admin`.
+pub async fn configure_sso(pool: &PgPool, request: ConfigureSso<'_>) -> ApiResult<Uuid> {
+    let (mut tx, principal) = begin_admin(pool, request.tenant_id).await?;
+    let (status, _) = lock_tenant(&mut tx, request.tenant_id).await?;
+    require_active(&status)?;
+
+    let kind = SsoProviderKind::parse(request.provider)
+        .ok_or_else(|| ApiError::validation("provider must be DINGTALK, FEISHU, or WECOM"))?;
+    let client_id = field(request.client_id, "client-id")?;
+    let client_secret = field(request.client_secret, "QMS_SSO_CLIENT_SECRET")?;
+    let display_name = opt_trimmed(request.display_name, "display-name", 64)?
+        .unwrap_or_else(|| kind.default_display_name().to_string());
+    let corp_id = opt_trimmed(request.corp_id, "corp-id", 256)?;
+    let agent_id = opt_trimmed(request.agent_id, "agent-id", 128)?;
+    if kind == SsoProviderKind::WeCom && request.enabled && agent_id.is_none() {
+        return Err(ApiError::validation(
+            "WeCom SSO requires --agent-id when enabled",
+        ));
+    }
+
+    let extra_config = match request.api_base_url {
+        Some(base) => json!({"api_base_url": base}),
+        None => json!({}),
+    };
+    crate::sso::validate_provider_extra(kind, &extra_config)?;
+    let cipher =
+        SecretCipher::from_base64(request.encryption_key_b64).map_err(ApiError::validation)?;
+    let aad = sso_secret_aad(request.tenant_id, kind.as_db_str());
+    let (secret_enc, secret_nonce) = cipher.encrypt(&aad, client_secret.as_bytes())?;
+
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO sso_providers
+            (id, tenant_id, provider, enabled, display_name, client_id,
+             client_secret_enc, client_secret_nonce, corp_id, agent_id, extra_config, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())
+         ON CONFLICT (tenant_id, provider) DO UPDATE
+            SET enabled = EXCLUDED.enabled,
+                display_name = EXCLUDED.display_name,
+                client_id = EXCLUDED.client_id,
+                client_secret_enc = EXCLUDED.client_secret_enc,
+                client_secret_nonce = EXCLUDED.client_secret_nonce,
+                corp_id = EXCLUDED.corp_id,
+                agent_id = EXCLUDED.agent_id,
+                extra_config = EXCLUDED.extra_config,
+                updated_at = now()
+         RETURNING id",
+    )
+    .bind(Uuid::new_v4())
+    .bind(request.tenant_id)
+    .bind(kind.as_db_str())
+    .bind(request.enabled)
+    .bind(&display_name)
+    .bind(client_id)
+    .bind(&secret_enc)
+    .bind(&secret_nonce)
+    .bind(&corp_id)
+    .bind(&agent_id)
+    .bind(&extra_config)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(database_error)?;
+
+    audit(
+        &mut tx,
+        &principal,
+        audit_params(
+            request.tenant_id,
+            "SSO_PROVIDER_UPDATED",
+            json!({
+                "provider": kind.as_db_str(),
+                "enabled": request.enabled,
+                "client_id": client_id,
+                "corp_id": corp_id,
+                "agent_id": agent_id,
+            }),
+        )
+        .object("SSO_PROVIDER", id),
+    )
+    .await?;
+
+    tx.commit().await.map_err(database_error)?;
+    Ok(id)
 }

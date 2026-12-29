@@ -1,0 +1,115 @@
+name: ${COMPOSE_PROJECT_NAME:-omni-qms}
+
+x-api-image: &api-image
+  image: ${QMS_API_IMAGE:-omni-qms-api:local}
+  build:
+    context: ..
+    dockerfile: deploy/Dockerfile.api
+
+x-runtime: &runtime
+  QMS_DATABASE_URL: postgres://qms_app:${QMS_APP_DATABASE_PASSWORD:?Set runtime database password}@db:5432/qms
+  QMS_APP_ENV: production
+  QMS_OBJECT_STORE_ROOT: /var/lib/qms/objects
+
+services:
+  db:
+    image: ${QMS_DB_IMAGE:-omni-qms-db:local}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: qms_admin
+      POSTGRES_DB: qms
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set administrator database password}
+      QMS_APP_DATABASE_PASSWORD: ${QMS_APP_DATABASE_PASSWORD:?Set runtime database password}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U qms_admin -d qms"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks: [backend]
+
+  migrate:
+    <<: *api-image
+    command: [qms-admin, migrate]
+    environment:
+      QMS_ADMIN_DATABASE_URL: postgres://qms_admin:${POSTGRES_PASSWORD:?Set administrator database password}@db:5432/qms
+    depends_on:
+      db: {condition: service_healthy}
+    networks: [backend]
+
+  api:
+    <<: *api-image
+    restart: unless-stopped
+    environment:
+      <<: *runtime
+      QMS_HTTP_HOST: 0.0.0.0
+      QMS_HTTP_PORT: 8080
+      QMS_PUBLIC_BASE_URL: ${QMS_PUBLIC_BASE_URL:?Set externally reachable public URL}
+      QMS_SECRET_ENCRYPTION_KEY: ${QMS_SECRET_ENCRYPTION_KEY:?Set base64 32-byte encryption key}
+    volumes: ["objects:/var/lib/qms/objects"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, curl, -fsS, "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks: [backend, egress]
+
+  worker:
+    <<: *api-image
+    profiles: [connectors]
+    restart: unless-stopped
+    command:
+      - sh
+      - -ec
+      - |
+        export QMS_OUTBOX_TENANT_ID="$$(psql "$$QMS_DATABASE_URL" -XAt -v ON_ERROR_STOP=1 -c 'SELECT tenant_id FROM qms_platform_bootstrap(NULL) WHERE single_tenant')"
+        test -n "$$QMS_OUTBOX_TENANT_ID"
+        exec qms-outbox-worker
+    environment:
+      <<: *runtime
+      QMS_OUTBOX_ENDPOINTS: ${QMS_OUTBOX_ENDPOINTS:-}
+    volumes: ["objects:/var/lib/qms/objects"]
+    depends_on:
+      api: {condition: service_healthy}
+    networks: [backend, egress]
+
+  web:
+    image: ${QMS_WEB_IMAGE:-omni-qms-web:local}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+    restart: unless-stopped
+    ports: ["${QMS_BIND_HOST:-127.0.0.1}:${QMS_WEB_PORT:-38080}:80"]
+    depends_on:
+      api: {condition: service_healthy}
+    networks: [backend, egress]
+
+  admin:
+    <<: *api-image
+    profiles: [ops]
+    entrypoint: [qms-admin]
+    environment:
+      QMS_ADMIN_DATABASE_URL: postgres://qms_admin:${POSTGRES_PASSWORD:?Set administrator database password}@db:5432/qms
+      QMS_INITIAL_ADMIN_PASSWORD: ${QMS_INITIAL_ADMIN_PASSWORD:-}
+      QMS_INITIAL_ACTOR_PASSWORD: ${QMS_INITIAL_ACTOR_PASSWORD:-}
+      QMS_SSO_CLIENT_SECRET: ${QMS_SSO_CLIENT_SECRET:-}
+      QMS_SECRET_ENCRYPTION_KEY: ${QMS_SECRET_ENCRYPTION_KEY:?Set base64 32-byte encryption key}
+      QMS_OBJECT_STORE_ROOT: /var/lib/qms/objects
+    volumes: ["objects:/var/lib/qms/objects"]
+    depends_on:
+      db: {condition: service_healthy}
+    networks: [backend]
+
+volumes:
+  database:
+  objects:
+networks:
+  backend:
+    internal: true
+  egress:

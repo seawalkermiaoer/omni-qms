@@ -97,7 +97,7 @@ export interface EsignObjectRecordInput {
 
 export interface ObjectsApi {
   listContracts(): Promise<ObjectContractSummary[]>
-  listRecords(objectType: string): Promise<ObjectRecord[]>
+  listRecords(objectType: string, siteId?: string): Promise<ObjectRecord[]>
   getRecord(objectType: string, recordId: string): Promise<ObjectRecord>
   createRecord(input: CreateObjectRecordInput): Promise<ObjectRecord>
   reviseRecord(input: ReviseObjectRecordInput): Promise<ObjectRecord>
@@ -166,8 +166,8 @@ export function createObjectsApi(client: ApiClient): ObjectsApi {
       }))
     },
 
-    async listRecords(objectType) {
-      const body = await client.request(`/api/v1/objects/${objectType}/records?limit=200`, {
+    async listRecords(objectType, siteId) {
+      const body = await client.request(`/api/v1/objects/${objectType}/records?limit=200${siteId ? `&site_id=${encodeURIComponent(siteId)}` : ''}`, {
         method: 'GET',
         schema: objectRecordListWireSchema,
       })

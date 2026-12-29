@@ -34,7 +34,23 @@ pub struct ActAsDelegation(pub Delegation);
 pub struct RawBody(pub Bytes);
 
 fn is_public_path(path: &str) -> bool {
-    path == "/health" || path == "/api/v1/auth/login"
+    if matches!(
+        path,
+        "/health"
+            | "/api/v1/auth/login"
+            | "/api/v1/platform/bootstrap"
+            | "/api/v1/auth/sso/exchange"
+    ) {
+        return true;
+    }
+    if let Some(rest) = path.strip_prefix("/api/v1/auth/sso/") {
+        if let Some((provider, action)) = rest.split_once('/') {
+            return !provider.is_empty()
+                && !provider.contains('/')
+                && matches!(action, "authorize" | "callback");
+        }
+    }
+    false
 }
 
 fn default_code(status: StatusCode) -> &'static str {

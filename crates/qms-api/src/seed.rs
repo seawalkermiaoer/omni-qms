@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
-use crate::auth::hash_password;
+use crate::auth::{hash_password, hash_password_random};
 use qms_kernel::audit::{genesis_hash, AuditRecord};
 use qms_kernel::canonical::sm3_hex;
 use qms_kernel::objects;
@@ -111,13 +111,17 @@ async fn insert_credential(
 ) -> Result<(), SeedError> {
     let hash = hash_password(password, actor_id.as_bytes())
         .map_err(|error| SeedError::Password(error.message))?;
+    let signing_hash =
+        hash_password_random(password).map_err(|error| SeedError::Password(error.message))?;
     sqlx::query(
-        "INSERT INTO auth_credentials (actor_id, tenant_id, password_hash, algorithm)
-         VALUES ($1, $2, $3, 'argon2id')",
+        "INSERT INTO auth_credentials
+            (actor_id, tenant_id, password_hash, signing_password_hash, algorithm)
+         VALUES ($1, $2, $3, $4, 'argon2id')",
     )
     .bind(actor_id)
     .bind(tenant_id)
     .bind(hash)
+    .bind(signing_hash)
     .execute(pool)
     .await?;
     Ok(())

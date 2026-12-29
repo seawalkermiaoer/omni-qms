@@ -731,6 +731,7 @@ textarea:focus-visible {
   display: flex;
   align-items: center;
   gap: 1rem;
+  flex-wrap: wrap;
   min-height: 60px;
   padding: 0.5rem 1.4rem;
   background-color: var(--surface);
@@ -2775,7 +2776,9 @@ textarea:focus-visible {
 
   .actor-name {
     max-width: 6.5rem;
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .language-selector {

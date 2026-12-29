@@ -21,6 +21,8 @@ export interface SessionValue {
   actor: Actor | null
   login(credentials: LoginCredentials): Promise<void>
   logout(): void
+  acceptToken(token: string): void
+  refreshMe(): Promise<void>
 }
 
 const SessionContext = createContext<SessionValue | null>(null)
@@ -83,9 +85,18 @@ export function SessionProvider({ api, storage, children }: SessionProviderProps
     setStatus('anonymous')
   }, [storage])
 
+  const acceptToken = useCallback((next: string) => {
+    storage.setItem(TOKEN_STORAGE_KEY, next)
+    setToken(next)
+  }, [storage])
+
+  const refreshMe = useCallback(async () => {
+    setActor(await api.me())
+  }, [api])
+
   const value = useMemo<SessionValue>(
-    () => ({ status, token, actor, login, logout }),
-    [status, token, actor, login, logout],
+    () => ({ status, token, actor, login, logout, acceptToken, refreshMe }),
+    [status, token, actor, login, logout, acceptToken, refreshMe],
   )
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>

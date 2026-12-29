@@ -9,16 +9,17 @@ const loginSchema = z.object({
 })
 
 export interface LoginCredentials {
-  company_name: string
+  company_name?: string
   email: string
   password: string
 }
 
 export interface LoginFormProps {
   onSubmit: (credentials: LoginCredentials) => void | Promise<void>
+  singleTenant?: boolean
 }
 
-export function LoginForm({ onSubmit }: LoginFormProps) {
+export function LoginForm({ onSubmit, singleTenant = false }: LoginFormProps) {
   const { t } = useTranslation()
   const [companyName, setCompanyName] = useState('')
   const [email, setEmail] = useState('')
@@ -29,7 +30,7 @@ export function LoginForm({ onSubmit }: LoginFormProps) {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const parsed = loginSchema.safeParse({ company_name: companyName, email, password })
+    const parsed = loginSchema.safeParse({ company_name: singleTenant ? 'standalone' : companyName, email, password })
     if (!parsed.success) {
       const nextErrors: Partial<Record<keyof LoginCredentials, string>> = {}
       for (const issue of parsed.error.issues) {
@@ -42,7 +43,7 @@ export function LoginForm({ onSubmit }: LoginFormProps) {
     setErrors({})
     setPending(true)
     try {
-      await onSubmit(parsed.data)
+      await onSubmit(singleTenant ? { email: parsed.data.email, password: parsed.data.password } : parsed.data)
     } finally {
       setPending(false)
     }
@@ -50,7 +51,7 @@ export function LoginForm({ onSubmit }: LoginFormProps) {
 
   return (
     <form className="login-form" onSubmit={handleSubmit} noValidate>
-      <div>
+      {!singleTenant && <div>
         <label htmlFor="login-company-name">{t('auth.companyName')}</label>
         <div className={`login-input-wrap${errors.company_name ? ' is-invalid' : ''}`}>
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 9h.01M15 9h.01M9 13h.01M15 13h.01M9 17h6" /></svg>
@@ -59,7 +60,7 @@ export function LoginForm({ onSubmit }: LoginFormProps) {
             aria-describedby={errors.company_name ? 'company-name-error' : undefined} />
         </div>
         {errors.company_name && <p id="company-name-error" role="alert">{t(errors.company_name)}</p>}
-      </div>
+      </div>}
       <div>
         <label htmlFor="login-email">{t('auth.email')}</label>
         <div className={`login-input-wrap${errors.email ? ' is-invalid' : ''}`}>

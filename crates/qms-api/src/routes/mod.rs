@@ -6,6 +6,7 @@
 
 pub mod acceptance;
 pub mod actors;
+pub mod admin;
 pub mod attachments;
 pub mod audit;
 pub mod contract;
@@ -23,7 +24,9 @@ pub mod qualification;
 pub mod quality;
 pub mod responsibility;
 pub mod retention;
+pub mod sites;
 pub mod source;
+pub mod sso;
 pub mod sync;
 
 use axum::body::Bytes;

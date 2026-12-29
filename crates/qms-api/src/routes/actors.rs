@@ -18,8 +18,8 @@ use crate::routes::{
 use crate::state::AppState;
 use qms_kernel::gate::IdentityKind;
 
-/// The role that may configure site scope inside a tenant.
-const SCOPE_ADMIN_ROLE: &str = "QUALITY_DIRECTOR";
+/// The roles that may configure site scope inside a tenant.
+const SCOPE_ADMIN_ROLES: [&str; 2] = ["QUALITY_DIRECTOR", "TENANT_ADMIN"];
 
 fn requested_scope(payload: &Value) -> ApiResult<Vec<String>> {
     let raw = payload
@@ -32,9 +32,9 @@ fn requested_scope(payload: &Value) -> ApiResult<Vec<String>> {
             .as_str()
             .ok_or_else(|| ApiError::validation("`site_scope` must contain only strings"))?
             .trim();
-        if site.is_empty() {
+        if site.is_empty() || site.contains(',') {
             return Err(ApiError::validation(
-                "`site_scope` must not contain an empty site",
+                "`site_scope` must not contain an empty site or commas",
             ));
         }
         if !scope.iter().any(|existing| existing == site) {
@@ -68,7 +68,7 @@ pub async fn set_site_scope(
         .actor()
         .roles
         .iter()
-        .any(|role| role == SCOPE_ADMIN_ROLE)
+        .any(|role| SCOPE_ADMIN_ROLES.contains(&role.as_str()))
     {
         Some((
             "SITE_SCOPE_ADMIN_ONLY",

@@ -79,6 +79,12 @@ pub struct AppConfig {
     pub session_ttl_seconds: i64,
     /// Whether the seeded demo actors and tokens may be used at all.
     pub allow_seeded_demo: bool,
+    /// Publicly reachable origin used to construct OAuth2/SSO callback URLs.
+    pub public_base_url: String,
+    /// Optional pinned tenant for single-tenant standalone deployments.
+    pub default_tenant_id: Option<Uuid>,
+    /// Base64-encoded 32-byte key for encrypting SSO client secrets at rest.
+    pub secret_encryption_key: Option<String>,
     /// The content-addressed object store that holds attachment bytes.
     pub object_store: ObjectStoreConfig,
 }
@@ -184,6 +190,22 @@ fn default_object_store_root() -> std::path::PathBuf {
         .unwrap_or_else(|| std::env::temp_dir().join("omni-qms-object-store"))
 }
 
+fn validate_public_base_url(raw: &str) -> Result<(), ConfigError> {
+    let parsed =
+        url::Url::parse(raw).map_err(|_| ConfigError::Invalid("QMS_PUBLIC_BASE_URL".into()))?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || parsed.path() != "/"
+    {
+        return Err(ConfigError::Invalid("QMS_PUBLIC_BASE_URL".into()));
+    }
+    Ok(())
+}
+
 impl AppConfig {
     /// Reads the configuration from the process environment.
     pub fn from_env() -> Result<Self, ConfigError> {
@@ -194,6 +216,17 @@ impl AppConfig {
             .ok_or_else(|| ConfigError::Invalid("QMS_APP_ENV".into()))?;
 
         let mut config = Self::build(env, database_url);
+        validate_public_base_url(&config.public_base_url)?;
+        if let Some(raw) = env_string("QMS_DEFAULT_TENANT_ID") {
+            config.default_tenant_id = Some(
+                Uuid::parse_str(raw.trim())
+                    .map_err(|_| ConfigError::Invalid("QMS_DEFAULT_TENANT_ID".into()))?,
+            );
+        }
+        if let Some(ref key) = config.secret_encryption_key {
+            crate::crypto::SecretCipher::from_base64(key)
+                .map_err(|_| ConfigError::Invalid("QMS_SECRET_ENCRYPTION_KEY".into()))?;
+        }
         config.object_store = ObjectStoreConfig::from_env()?;
         Ok(config)
     }
@@ -224,6 +257,9 @@ impl AppConfig {
             source_b_tenant_id: None,
             session_ttl_seconds: 3600,
             allow_seeded_demo: false,
+            public_base_url: "http://localhost:8080".to_string(),
+            default_tenant_id: None,
+            secret_encryption_key: None,
             object_store: ObjectStoreConfig::Filesystem {
                 root: default_object_store_root(),
             },
@@ -235,6 +271,10 @@ impl AppConfig {
             .and_then(|value| value.trim().parse::<i64>().ok())
             .filter(|value| *value > 0)
             .unwrap_or(3600);
+        let public_base_url = env_string("QMS_PUBLIC_BASE_URL")
+            .map(|v| v.trim().trim_end_matches('/').to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "http://localhost:8080".to_string());
 
         Self {
             env,
@@ -250,6 +290,9 @@ impl AppConfig {
             source_b_tenant_id: env_uuid("QMS_SOURCE_B_TENANT_ID"),
             session_ttl_seconds,
             allow_seeded_demo: env != AppEnv::Production,
+            public_base_url,
+            default_tenant_id: env_uuid("QMS_DEFAULT_TENANT_ID"),
+            secret_encryption_key: env_string("QMS_SECRET_ENCRYPTION_KEY"),
             object_store: ObjectStoreConfig::Filesystem {
                 root: default_object_store_root(),
             },
@@ -268,6 +311,22 @@ mod tests {
 
     // Env vars are process-global; serialise every test that touches them.
     static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn public_base_url_requires_an_http_origin_without_credentials_or_suffixes() {
+        for raw in [
+            "file:///tmp",
+            "https://user:password@example.test",
+            "https://example.test/subpath",
+            "https://example.test?next=/",
+            "https://example.test/#/",
+            "not a URL",
+        ] {
+            assert!(validate_public_base_url(raw).is_err(), "{raw}");
+        }
+        assert!(validate_public_base_url("https://qms.example.test").is_ok());
+        assert!(validate_public_base_url("http://localhost:38080").is_ok());
+    }
 
     const S3_VARS: [&str; 9] = [
         "QMS_OBJECT_STORE_BACKEND",

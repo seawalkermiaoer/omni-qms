@@ -370,7 +370,15 @@ async fn a_report_is_due_ten_working_days_after_the_change_for_each_partys_own_r
     .await;
     assert_eq!(status, axum::http::StatusCode::CREATED, "{principal}");
     assert_eq!(principal["due_at"], "2026-12-15T23:59:59Z");
-    assert_eq!(principal["status"], "PENDING");
+    let due = chrono::DateTime::parse_from_rfc3339("2026-12-15T23:59:59Z").unwrap();
+    assert_eq!(
+        principal["status"],
+        if chrono::Utc::now() > due {
+            "OVERDUE"
+        } else {
+            "PENDING"
+        }
+    );
     assert_eq!(principal["working_days"], json!(10));
 
     let (status, contractor) = create_obligation(

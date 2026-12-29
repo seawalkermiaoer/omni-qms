@@ -115,6 +115,15 @@ function stubDataApi(overrides: Partial<QmsDataApi> = {}): QmsDataApi {
 }
 
 beforeEach(() => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
+    const path = String(input)
+    if (path === '/api/v1/platform/bootstrap') {
+      return new Response(JSON.stringify({ single_tenant: false, company_name: null, branding: {}, sso_providers: [] }))
+    }
+    if (path === '/api/v1/sites') return new Response(JSON.stringify({ items: [] }))
+    if (path === '/api/v1/auth/logout') return new Response(JSON.stringify({ ok: true }))
+    throw new Error(`Unexpected request: ${path}`)
+  })
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
     unobserve() {}
@@ -241,6 +250,53 @@ describe('应用外壳', () => {
     expect(screen.getByRole('link', { name: '受控文件' })).toBeVisible()
   })
 
+  it('单企业登录隐藏企业输入并使用配置品牌', async () => {
+    const fallback = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation((input, init) => String(input) === '/api/v1/platform/bootstrap'
+      ? Promise.resolve(new Response(JSON.stringify({ single_tenant: true, company_name: 'Synthetic Group', branding: { display_name: 'Synthetic Group' }, sso_providers: [] })))
+      : fallback(input, init))
+    const api = stubApi()
+    render(<App api={api} dataApi={stubDataApi()} objectsApi={stubObjectsApi()} storage={memoryStorage()} />)
+    expect(await screen.findByRole('heading', { name: 'Synthetic Group' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('企业名称')).not.toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('邮箱'), 'qa@example.test')
+    await userEvent.type(screen.getByLabelText('密码'), 'QaPass123!')
+    await userEvent.click(screen.getByRole('button', { name: '登录质量工作台' }))
+    expect(api.login).toHaveBeenCalledWith({ email: 'qa@example.test', password: 'QaPass123!' })
+    await waitFor(() => expect(document.title).toContain('Synthetic Group'))
+  })
+
+  it('会话品牌改变顶部、首页标题且管理员可见企业设置', async () => {
+    render(<App api={stubApi({ me: vi.fn(async () => ({ ...actor, is_tenant_admin: true, branding: { display_name: 'Synthetic Group', short_name: 'SG' } })) })}
+      dataApi={stubDataApi()} objectsApi={stubObjectsApi()} storage={memoryStorage({ 'qms.session.token': 'test-token' })} />)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Synthetic Group · 工作台' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '企业设置' })).toBeInTheDocument()
+    expect(document.querySelector('.brand')).toHaveTextContent('SG')
+    expect(document.title).toContain('Synthetic Group')
+  })
+
+  it('工厂切换重新查询事件并清空原详情', async () => {
+    const fallback = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation((input, init) => String(input) === '/api/v1/sites'
+      ? Promise.resolve(new Response(JSON.stringify({ items: [{ id: 'site-1', code: 'PLANT-A', name: 'Factory A', short_name: null, status: 'ACTIVE' }] })))
+      : fallback(input, init))
+    const dataApi = stubDataApi()
+    renderSignedIn(stubObjectsApi(), dataApi)
+    await userEvent.click(await screen.findByRole('button', { name: event.title }))
+    expect(await screen.findByRole('heading', { name: event.title })).toBeInTheDocument()
+    await userEvent.selectOptions(await screen.findByLabelText('工厂'), 'PLANT-A')
+    await waitFor(() => expect(dataApi.listEvents).toHaveBeenCalledWith('PLANT-A'))
+    expect(screen.queryByRole('heading', { name: event.title })).not.toBeInTheDocument()
+  })
+
+  it('SSO 错误清理地址票据且不发起兑换', async () => {
+    window.location.hash = '#/sso-callback?error=SSO_ACCOUNT_NOT_PROVISIONED&ticket=sensitive-test-ticket'
+    render(<App api={stubApi()} dataApi={stubDataApi()} objectsApi={stubObjectsApi()} storage={memoryStorage()} />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('账号未预建')
+    expect(window.location.hash).toBe('#/sso-callback')
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/sso/exchange'))).toBe(false)
+  })
+
   it('匿名状态展示登录表单', async () => {
     render(<App api={stubApi()} dataApi={stubDataApi()} objectsApi={stubObjectsApi()} storage={memoryStorage()} />)
 
@@ -319,6 +375,17 @@ describe('应用外壳', () => {
     await userEvent.click(await screen.findByRole('button', { name: '退出登录' }))
 
     expect(await screen.findByLabelText('邮箱')).toBeInTheDocument()
+    expect(fetch).toHaveBeenCalledWith('/api/v1/auth/logout', expect.objectContaining({ method: 'POST' }))
+  })
+
+  it('服务器登出失败时保留会话并显示错误', async () => {
+    const storage = memoryStorage({ 'qms.session.token': 'tok-restored' })
+    vi.mocked(fetch).mockRejectedValue(new Error('Logout unavailable'))
+    render(<App api={stubApi()} dataApi={stubDataApi()} objectsApi={stubObjectsApi()} storage={storage} />)
+    await userEvent.click(await screen.findByRole('button', { name: '退出登录' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Logout unavailable')
+    expect(storage.getItem('qms.session.token')).toBe('tok-restored')
+    expect(screen.queryByLabelText('邮箱')).not.toBeInTheDocument()
   })
 
   it('会话恢复期间不闪现登录表单', async () => {
@@ -352,9 +419,10 @@ describe('业务导航与国际化', () => {
     const api = stubDataApi()
     renderSignedIn(stubObjectsApi(), api)
     const nav = await screen.findByRole('navigation', { name: '业务导航' })
-    for (const item of navigation.flatMap((group) => group.items)) {
+    for (const item of navigation.flatMap((group) => group.items).filter((item) => !item.adminOnly)) {
       expect(within(nav).getByRole('link', { name: i18n.t(item.label) })).toHaveAttribute('href', `#${item.path}`)
     }
+    expect(within(nav).queryByRole('link', { name: '企业设置' })).not.toBeInTheDocument()
     expect(within(nav).getByRole('link', { name: '工作台' })).toHaveAttribute('aria-current', 'page')
     expect(await screen.findByRole('button', { name: event.title })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: '未送达指令' })).not.toBeInTheDocument()
@@ -369,7 +437,7 @@ describe('业务导航与国际化', () => {
     expect(screen.getByRole('button', { name: '展开侧栏' })).toHaveAttribute('aria-expanded', 'false')
     expect(localStorage.getItem('qms.navigation.collapsed')).toBe('true')
     const nav = screen.getByRole('navigation', { name: '业务导航' })
-    for (const item of navigation.flatMap((section) => section.items)) {
+    for (const item of navigation.flatMap((section) => section.items).filter((item) => !item.adminOnly)) {
       expect(within(nav).getByRole('link', { name: i18n.t(item.label) })).toBeInTheDocument()
     }
     await userEvent.click(within(nav).getByRole('link', { name: '来源同步' }))

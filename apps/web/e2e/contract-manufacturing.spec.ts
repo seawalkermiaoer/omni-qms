@@ -309,7 +309,7 @@ test.describe('委托生产双方责任', () => {
     )
     expect(principal.due_at).toBe('2026-12-15T23:59:59Z')
     expect(principal.working_days).toBe(10)
-    expect(principal.status).toBe('PENDING')
+    expect(principal.status).toBe(Date.now() > Date.parse(principal.due_at) ? 'OVERDUE' : 'PENDING')
 
     must(
       await call<Obligation>(

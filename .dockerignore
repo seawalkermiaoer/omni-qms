@@ -1,0 +1,13 @@
+.git
+.qoder
+.tools
+target
+target-linux
+**/node_modules
+**/dist
+**/test-results
+**/playwright-report
+**/.env
+**/*.log
+docs
+deploy/acceptance-backups

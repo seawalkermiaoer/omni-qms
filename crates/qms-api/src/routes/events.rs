@@ -1047,28 +1047,54 @@ pub async fn event_ai_generation(
     ))
 }
 
-/// `GET /api/v1/events?limit=N`
+#[derive(Debug, serde::Deserialize, Default)]
+pub struct EventsListQuery {
+    pub limit: Option<i64>,
+    pub site_id: Option<String>,
+}
+
+/// `GET /api/v1/events?limit=N&site_id=CODE`
 ///
-/// Tenant scoped through row level security and ordered newest first. Every
-/// item has exactly the same shape as `GET /api/v1/events/{id}`.
+/// Tenant and site scoped through row level security and ordered newest first.
+/// Every item has exactly the same shape as `GET /api/v1/events/{id}`.
 pub async fn list_events(
     State(state): State<AppState>,
     ctx: ReqCtx,
-    Query(query): Query<LimitQuery>,
+    Query(query): Query<EventsListQuery>,
 ) -> ApiResult<Response> {
-    let limit = query.resolved(50, 500);
+    let limit = LimitQuery { limit: query.limit }.resolved(50, 500);
+    let site_filter = query
+        .site_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
 
     let mut tx = begin_tenant(state.pool(), ctx.tenant_id()).await?;
-    let rows = sqlx::query(
-        "SELECT * FROM quality_events
-          WHERE tenant_id = $1
-          ORDER BY created_at DESC, id DESC
-          LIMIT $2",
-    )
-    .bind(ctx.tenant_id())
-    .bind(limit)
-    .fetch_all(&mut *tx)
-    .await?;
+    let rows = if let Some(ref site_code) = site_filter {
+        sqlx::query(
+            "SELECT * FROM quality_events
+              WHERE tenant_id = $1 AND site_id = $2
+              ORDER BY created_at DESC, id DESC
+              LIMIT $3",
+        )
+        .bind(ctx.tenant_id())
+        .bind(site_code)
+        .bind(limit)
+        .fetch_all(&mut *tx)
+        .await?
+    } else {
+        sqlx::query(
+            "SELECT * FROM quality_events
+              WHERE tenant_id = $1
+              ORDER BY created_at DESC, id DESC
+              LIMIT $2",
+        )
+        .bind(ctx.tenant_id())
+        .bind(limit)
+        .fetch_all(&mut *tx)
+        .await?
+    };
 
     let mut items = Vec::with_capacity(rows.len());
     for row in &rows {

@@ -2,6 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { QueryClient, QueryClientProvider, useMutation, useQueryClient } from '@tanstack/react-query'
 import { HashRouter, Link, NavLink, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import { LoginForm, type LoginCredentials } from '@/features/auth/LoginForm'
+import { SsoCallbackPage } from '@/features/auth/SsoCallbackPage'
+import { SigningPasswordModal } from '@/features/auth/SigningPasswordModal'
+import { AdminConsolePage } from '@/features/admin/AdminConsolePage'
+import { StandaloneProvider, FactorySelector, useStandalone } from '@/shared/standalone'
+import { createStandaloneApi, type StandaloneApi } from '@/shared/api/standalone'
+import { createApiClient } from '@/shared/api/client'
+import { TOKEN_STORAGE_KEY } from '@/shared/auth/session'
 import { ObjectsSection } from '@/features/objects/ObjectsSection'
 import { OutboxSection } from '@/features/outbox/OutboxSection'
 import { WorkbenchPage } from '@/features/workbench/WorkbenchPage'
@@ -35,6 +42,7 @@ export interface AppProps {
   dataApi: QmsDataApi
   objectsApi: ObjectsApi
   storage: Storage
+  standaloneApi?: StandaloneApi
 }
 
 function LanguageSelector() {
@@ -106,7 +114,8 @@ function ThemeControls({
   )
 }
 
-export function App({ api, dataApi, objectsApi, storage }: AppProps) {
+export function App({ api, dataApi, objectsApi, storage, standaloneApi: suppliedApi }: AppProps) {
+  const [standaloneApi] = useState(() => suppliedApi ?? createStandaloneApi(createApiClient({ baseUrl: '', getToken: () => storage.getItem(TOKEN_STORAGE_KEY) })))
   const { t, i18n: locale } = useTranslation()
   const [themeMode, setThemeMode] = useState<ThemeMode>(readStoredThemeMode)
   const [themeAccent, setThemeAccent] = useState<ThemeAccent>(readStoredThemeAccent)
@@ -130,7 +139,6 @@ export function App({ api, dataApi, objectsApi, storage }: AppProps) {
 
   useEffect(() => {
     document.documentElement.lang = locale.resolvedLanguage ?? 'zh-CN'
-    document.title = t('app.title')
   }, [locale.resolvedLanguage, t])
 
   const handleModeChange = (next: ThemeMode) => {
@@ -147,6 +155,7 @@ export function App({ api, dataApi, objectsApi, storage }: AppProps) {
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
         <SessionProvider api={api} storage={storage}>
+          <StandaloneProvider api={standaloneApi}>
           <HashRouter>
             <AppGate
               dataApi={dataApi}
@@ -157,6 +166,7 @@ export function App({ api, dataApi, objectsApi, storage }: AppProps) {
               onAccentChange={handleAccentChange}
             />
           </HashRouter>
+          </StandaloneProvider>
         </SessionProvider>
       </QueryClientProvider>
     </ErrorBoundary>
@@ -181,7 +191,10 @@ function AppGate({
   const { t } = useTranslation()
   const { status, actor, login } = useSession()
   const [loginError, setLoginError] = useState<unknown>(null)
+  const { branding, singleTenant, providers } = useStandalone()
+  const location = useLocation()
 
+  if (location.pathname === '/sso-callback') return <SsoCallbackPage />
   if (status === 'restoring') return <p className="session-restoring" role="status">{t('app.restoring')}</p>
 
   if (status === 'anonymous' || actor === null) {
@@ -199,7 +212,7 @@ function AppGate({
           <div className="login-canvas-brand">
             <span className="brand-mark"><BrandLogo size={38} /></span>
             <div>
-              <strong>OMNI-QMS</strong>
+              <strong>{branding.display_name || 'OMNI-QMS'}</strong>
               <span>INDUSTRIAL QUALITY COMMAND</span>
             </div>
           </div>
@@ -244,11 +257,14 @@ function AppGate({
 
           <div className="login-rail-center">
             <span className="login-rail-badge">{t('auth.badge')}</span>
-            <p className="eyebrow">{t('app.subtitle')}</p>
-            <h1>{t('app.title')}</h1>
+            <p className="eyebrow">{branding.subtitle || t('app.subtitle')}</p>
+            <h1>{branding.display_name || t('app.title')}</h1>
             <p className="login-hint">{t('auth.loginHint')}</p>
             {loginError !== null && <p className="login-error" role="alert">{translateError(loginError, 'auth.failed')}</p>}
-            <LoginForm onSubmit={handleSubmit} />
+            <LoginForm onSubmit={handleSubmit} singleTenant={singleTenant} />
+            {providers.length > 0 && <div className="sso-buttons" aria-label={t('standalone.ssoLogin')}>
+              {providers.map(provider => <a key={provider.provider} href={provider.authorize_url}>{provider.display_name}</a>)}
+            </div>}
           </div>
 
           <footer className="login-rail-foot">
@@ -289,6 +305,9 @@ function ApplicationShell({
 }) {
   const { t } = useTranslation()
   const { actor, logout } = useSession()
+  const { branding, api: standaloneApi } = useStandalone()
+  const [logoutError, setLogoutError] = useState<unknown>(null)
+  const visibleNavigation = navigation.map(section => ({ ...section, items: section.items.filter(item => !item.adminOnly || actor?.is_tenant_admin) })).filter(section => section.items.length > 0)
   const queryClient = useQueryClient()
   const location = useLocation()
   const [menuOpen, setMenuOpen] = useState(false)
@@ -324,7 +343,7 @@ function ApplicationShell({
   const active = group?.items.find((item) => item.path === location.pathname)
   const objectName = location.pathname.startsWith('/objects/') ? location.pathname.slice('/objects/'.length) : ''
   const knownObject = objectTypes.some((name) => name === objectName)
-  const title = t(active?.label ?? (knownObject ? `objectTypes.${objectName}` : 'app.notFound'))
+  const title = location.pathname === '/' && branding.display_name ? `${branding.display_name} · ${t('nav.workbench')}` : t(active?.label ?? (knownObject ? `objectTypes.${objectName}` : 'app.notFound'))
 
   useLayoutEffect(() => {
     const header = headerRef.current!
@@ -379,10 +398,11 @@ function ApplicationShell({
           {t('app.menu')}
         </button>
         <Link className="brand" to="/" onClick={() => setMenuOpen(false)}>
-          <span className="brand-mark" aria-hidden="true"><BrandLogo size={34} /></span>
-          <span><strong>OMNI-QMS</strong><small>{t('app.subtitle')}</small></span>
+          <span className="brand-mark" aria-hidden="true">{branding.logo_badge || <BrandLogo size={34} />}</span>
+          <span><strong>{branding.short_name || branding.display_name || 'OMNI-QMS'}</strong><small>{branding.subtitle || t('app.subtitle')}</small></span>
         </Link>
         <div className="header-actions">
+          <FactorySelector />
           <ThemeControls mode={themeMode} accent={themeAccent} onModeChange={onModeChange} onAccentChange={onAccentChange} />
           <span className="header-divider" aria-hidden="true" />
           <LanguageSelector />
@@ -392,7 +412,10 @@ function ApplicationShell({
             <span className="actor-name">{actor.display_name}</span>
             <span className="actor-type">{t(`actor.${actor.kind}`)}</span>
           </div>
-          <button className="logout-button" type="button" onClick={() => { logout(); queryClient.clear() }}>{t('app.logout')}</button>
+          <SigningPasswordModal />
+          <button className="logout-button" type="button" onClick={() => {
+            void standaloneApi!.logout().then(() => { logout(); queryClient.clear() }).catch(setLogoutError)
+          }}>{t('app.logout')}</button>
         </div>
       </header>
       <div className={`application-layout${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
@@ -419,7 +442,7 @@ function ApplicationShell({
             if (navigationTooltip && focused) showNavigationLabel(focused.hash.slice(1), focused)
             else setNavigationTooltip(null)
           }}>
-            {navigation.map((section, index) => (
+            {visibleNavigation.map((section, index) => (
               <div className="navigation-group" key={section.label}>
                 {section.items.length > 1 && (
                   <button type="button" className="navigation-heading"
@@ -460,7 +483,9 @@ function ApplicationShell({
             </div>
             {location.pathname === '/' && <span className="page-heading-meta">{t('workbench.hero.badge')}</span>}
           </div>
+          {logoutError !== null && <p role="alert">{translateError(logoutError, 'standalone.failed')}</p>}
           <Routes>
+            <Route path="/system/settings" element={<AdminConsolePage />} />
             <Route path="/" element={<WorkbenchPage api={dataApi} actorType={actor.kind} mode="workbench" />} />
             <Route path="/events" element={<WorkbenchPage api={dataApi} actorType={actor.kind} mode="events" />} />
             <Route path="/objects/:objectType" element={<ObjectPage api={objectsApi} />} />

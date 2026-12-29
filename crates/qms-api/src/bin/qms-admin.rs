@@ -33,7 +33,9 @@ use qms_api::config::ObjectStoreConfig;
 use qms_api::db::run_migrations;
 use qms_api::seed::{seed, SeedOptions};
 use qms_api::storage::{build_backend, ObjectBackend};
-use qms_api::tenant_admin::{self, CreateActor, CreateTenant};
+use qms_api::tenant_admin::{
+    self, ConfigureSso, CreateActor, CreateTenant, InitStandalone, SetBranding, UpsertSite,
+};
 use qms_kernel::canonical::sm3_hex;
 use serde_json::{json, Value};
 use sqlx::postgres::PgPoolOptions;
@@ -69,9 +71,17 @@ fn usage() -> &'static str {
      \n\
      maintenance: migrate | seed | prepare | backup | restore\n\
      admission (separate privileged admin URL required):\n\
+       init-standalone --company-name NAME --tenant-code CODE --admin-email EMAIL --admin-name NAME\n\
+                       [--display-name TEXT] [--short-name TEXT] [--subtitle TEXT] [--logo-badge TEXT]\n\
+                       [--default-site-code CODE] [--default-site-name NAME]\n\
+       set-branding --tenant-id ID [--display-name TEXT] [--short-name TEXT] [--subtitle TEXT] [--logo-badge TEXT]\n\
+       upsert-site --tenant-id ID --code CODE --name NAME [--short-name TEXT] [--status ACTIVE|INACTIVE]\n\
+       configure-sso --tenant-id ID --provider DINGTALK|FEISHU|WECOM --client-id ID\n\
+                     [--enabled true|false] [--display-name TEXT] [--corp-id ID] [--agent-id ID]\n\
+                     [--api-base-url https://open.feishu.cn|https://open.larksuite.com]\n\
        create-tenant --company-name NAME --tenant-code CODE --admin-email EMAIL --admin-name NAME\n\
        create-actor --tenant-id ID --name NAME --email EMAIL --kind HUMAN|AGENT|SYSTEM\n\
-                    --max-gate G0|G1|G2|G3 --roles LIST --source-systems LIST\n\
+                    --max-gate G0|G1|G2|G3 --roles LIST --source-systems LIST [--site-scope LIST] [--sso-only true|false]\n\
        set-tenant-status --tenant-id ID --status ACTIVE|SUSPENDED|ARCHIVED --reason TEXT\n\
        issue-machine-token --tenant-id ID --actor-id ID --expires-in-seconds SECONDS\n\
        revoke-machine-token --tenant-id ID --credential-id ID --reason TEXT\n\
@@ -165,6 +175,21 @@ fn parse_args() -> Result<Args, String> {
             | "--max-gate"
             | "--roles"
             | "--source-systems"
+            | "--site-scope"
+            | "--sso-only"
+            | "--display-name"
+            | "--short-name"
+            | "--subtitle"
+            | "--logo-badge"
+            | "--default-site-code"
+            | "--default-site-name"
+            | "--code"
+            | "--provider"
+            | "--enabled"
+            | "--client-id"
+            | "--corp-id"
+            | "--agent-id"
+            | "--api-base-url"
             | "--status"
             | "--reason"
             | "--actor-id"
@@ -207,7 +232,11 @@ fn parse_args() -> Result<Args, String> {
 fn is_admission_command(command: &str) -> bool {
     matches!(
         command,
-        "create-tenant"
+        "init-standalone"
+            | "set-branding"
+            | "upsert-site"
+            | "configure-sso"
+            | "create-tenant"
             | "create-actor"
             | "set-tenant-status"
             | "issue-machine-token"
@@ -233,25 +262,70 @@ fn resolve_url(args: &Args) -> Result<String, String> {
 }
 
 fn validate_command_options(args: &Args) -> Result<(), String> {
-    let expected: &[&str] = match args.command.as_str() {
-        "create-tenant" => &[
-            "--company-name",
-            "--tenant-code",
-            "--admin-email",
-            "--admin-name",
-        ],
-        "create-actor" => &[
-            "--tenant-id",
-            "--name",
-            "--email",
-            "--kind",
-            "--max-gate",
-            "--roles",
-            "--source-systems",
-        ],
-        "set-tenant-status" => &["--tenant-id", "--status", "--reason"],
-        "issue-machine-token" => &["--tenant-id", "--actor-id", "--expires-in-seconds"],
-        "revoke-machine-token" => &["--tenant-id", "--credential-id", "--reason"],
+    let (required_flags, optional_flags): (&[&str], &[&str]) = match args.command.as_str() {
+        "init-standalone" => (
+            &[
+                "--company-name",
+                "--tenant-code",
+                "--admin-email",
+                "--admin-name",
+            ],
+            &[
+                "--display-name",
+                "--short-name",
+                "--subtitle",
+                "--logo-badge",
+                "--default-site-code",
+                "--default-site-name",
+            ],
+        ),
+        "set-branding" => (
+            &["--tenant-id"],
+            &[
+                "--display-name",
+                "--short-name",
+                "--subtitle",
+                "--logo-badge",
+            ],
+        ),
+        "upsert-site" => (
+            &["--tenant-id", "--code", "--name"],
+            &["--short-name", "--status"],
+        ),
+        "configure-sso" => (
+            &["--tenant-id", "--provider", "--client-id"],
+            &[
+                "--enabled",
+                "--display-name",
+                "--corp-id",
+                "--agent-id",
+                "--api-base-url",
+            ],
+        ),
+        "create-tenant" => (
+            &[
+                "--company-name",
+                "--tenant-code",
+                "--admin-email",
+                "--admin-name",
+            ],
+            &[],
+        ),
+        "create-actor" => (
+            &[
+                "--tenant-id",
+                "--name",
+                "--email",
+                "--kind",
+                "--max-gate",
+                "--roles",
+                "--source-systems",
+            ],
+            &["--site-scope", "--sso-only"],
+        ),
+        "set-tenant-status" => (&["--tenant-id", "--status", "--reason"], &[]),
+        "issue-machine-token" => (&["--tenant-id", "--actor-id", "--expires-in-seconds"], &[]),
+        "revoke-machine-token" => (&["--tenant-id", "--credential-id", "--reason"], &[]),
         "migrate" | "seed" | "prepare" | "backup" | "restore" => {
             if !args.admission.is_empty() {
                 return Err("admission flags cannot be used with maintenance commands".to_string());
@@ -271,14 +345,27 @@ fn validate_command_options(args: &Args) -> Result<(), String> {
         );
     }
     for flag in args.admission.keys() {
-        if !expected.contains(&flag.as_str()) {
+        if !required_flags.contains(&flag.as_str()) && !optional_flags.contains(&flag.as_str()) {
             return Err(format!("{flag} is not valid for this command"));
         }
     }
-    for flag in expected {
+    for flag in required_flags {
         required(args, flag)?;
     }
     Ok(())
+}
+
+fn optional<'a>(args: &'a Args, flag: &str) -> Option<&'a str> {
+    args.admission.get(flag).map(String::as_str)
+}
+
+fn parse_bool_flag(raw: Option<&str>, default: bool, flag: &str) -> Result<bool, String> {
+    match raw {
+        None => Ok(default),
+        Some("true" | "1" | "yes") => Ok(true),
+        Some("false" | "0" | "no") => Ok(false),
+        Some(_) => Err(format!("{flag} must be true or false")),
+    }
 }
 
 fn required<'a>(args: &'a Args, flag: &str) -> Result<&'a str, String> {
@@ -325,6 +412,89 @@ async fn admission_command(args: &Args, url: &str) -> Result<(), String> {
         .map_err(|_| "could not connect to the privileged administration database".to_string())?;
     let result = async {
         match args.command.as_str() {
+            "init-standalone" => {
+                let password = environment_secret("QMS_INITIAL_ADMIN_PASSWORD")?;
+                let company_name = required(args, "--company-name")?;
+                let default_site_code = optional(args, "--default-site-code").unwrap_or("MAIN");
+                let default_site_name =
+                    optional(args, "--default-site-name").unwrap_or(company_name);
+                let out = tenant_admin::init_standalone(
+                    &pool,
+                    InitStandalone {
+                        company_name,
+                        tenant_code: required(args, "--tenant-code")?,
+                        admin_email: required(args, "--admin-email")?,
+                        admin_name: required(args, "--admin-name")?,
+                        password: &password,
+                        display_name: optional(args, "--display-name"),
+                        short_name: optional(args, "--short-name"),
+                        subtitle: optional(args, "--subtitle"),
+                        logo_badge: optional(args, "--logo-badge"),
+                        default_site_code,
+                        default_site_name,
+                    },
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+                println!(
+                    "initialized standalone tenant {} (admin {}, default site {})",
+                    out.tenant_id, out.admin_actor_id, out.default_site_id
+                );
+            }
+            "set-branding" => {
+                let tenant_id = uuid_argument(args, "--tenant-id")?;
+                tenant_admin::set_branding(
+                    &pool,
+                    SetBranding {
+                        tenant_id,
+                        display_name: optional(args, "--display-name"),
+                        short_name: optional(args, "--short-name"),
+                        subtitle: optional(args, "--subtitle"),
+                        logo_badge: optional(args, "--logo-badge"),
+                    },
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+                println!("updated branding for tenant {tenant_id}");
+            }
+            "upsert-site" => {
+                let site_id = tenant_admin::upsert_site(
+                    &pool,
+                    UpsertSite {
+                        tenant_id: uuid_argument(args, "--tenant-id")?,
+                        code: required(args, "--code")?,
+                        name: required(args, "--name")?,
+                        short_name: optional(args, "--short-name"),
+                        status: optional(args, "--status").unwrap_or("ACTIVE"),
+                    },
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+                println!("upserted site {site_id}");
+            }
+            "configure-sso" => {
+                let secret = environment_secret("QMS_SSO_CLIENT_SECRET")?;
+                let enc_key = environment_secret("QMS_SECRET_ENCRYPTION_KEY")?;
+                let enabled = parse_bool_flag(optional(args, "--enabled"), true, "--enabled")?;
+                let id = tenant_admin::configure_sso(
+                    &pool,
+                    ConfigureSso {
+                        tenant_id: uuid_argument(args, "--tenant-id")?,
+                        provider: required(args, "--provider")?,
+                        enabled,
+                        display_name: optional(args, "--display-name"),
+                        client_id: required(args, "--client-id")?,
+                        client_secret: &secret,
+                        corp_id: optional(args, "--corp-id"),
+                        agent_id: optional(args, "--agent-id"),
+                        encryption_key_b64: &enc_key,
+                        api_base_url: optional(args, "--api-base-url"),
+                    },
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+                println!("configured SSO provider {id}; client secret encrypted and not printed");
+            }
             "create-tenant" => {
                 let password = environment_secret("QMS_INITIAL_ADMIN_PASSWORD")?;
                 let created = tenant_admin::create_tenant(
@@ -346,7 +516,8 @@ async fn admission_command(args: &Args, url: &str) -> Result<(), String> {
             }
             "create-actor" => {
                 let kind = required(args, "--kind")?;
-                let password = if kind == "HUMAN" {
+                let sso_only = parse_bool_flag(optional(args, "--sso-only"), false, "--sso-only")?;
+                let password = if kind == "HUMAN" && !sso_only {
                     Some(environment_secret("QMS_INITIAL_ACTOR_PASSWORD")?)
                 } else {
                     None
@@ -354,7 +525,11 @@ async fn admission_command(args: &Args, url: &str) -> Result<(), String> {
                 let roles = comma_list(required(args, "--roles")?, "--roles")?;
                 let source_systems =
                     comma_list(required(args, "--source-systems")?, "--source-systems")?;
-                let actor = tenant_admin::create_actor(
+                let site_scope = match optional(args, "--site-scope") {
+                    Some(raw) => comma_list(raw, "--site-scope")?,
+                    None => Vec::new(),
+                };
+                let actor = tenant_admin::create_actor_scoped(
                     &pool,
                     CreateActor {
                         tenant_id: uuid_argument(args, "--tenant-id")?,
@@ -366,6 +541,8 @@ async fn admission_command(args: &Args, url: &str) -> Result<(), String> {
                         source_systems: &source_systems,
                         password: password.as_deref(),
                     },
+                    &site_scope,
+                    sso_only,
                 )
                 .await
                 .map_err(|error| error.to_string())?;

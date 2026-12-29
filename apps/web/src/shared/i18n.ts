@@ -4,14 +4,15 @@ import { coreMessages } from '@/shared/locales/core'
 import { eventsMessages } from '@/shared/locales/events'
 import { operationsMessages } from '@/shared/locales/operations'
 import { objectsMessages } from '@/shared/locales/objects'
+import { standaloneMessages } from '@/shared/locales/standalone'
 
 export { useTranslation } from 'react-i18next'
 export const LOCALE_STORAGE_KEY = 'qms.locale'
 export type Locale = 'zh-CN' | 'en'
 
 export const messages = {
-  'zh-CN': { ...coreMessages['zh-CN'], ...eventsMessages['zh-CN'], ...operationsMessages['zh-CN'], ...objectsMessages['zh-CN'] },
-  en: { ...coreMessages.en, ...eventsMessages.en, ...operationsMessages.en, ...objectsMessages.en },
+  'zh-CN': { ...coreMessages['zh-CN'], ...eventsMessages['zh-CN'], ...operationsMessages['zh-CN'], ...objectsMessages['zh-CN'], ...standaloneMessages['zh-CN'] },
+  en: { ...coreMessages.en, ...eventsMessages.en, ...operationsMessages.en, ...objectsMessages.en, ...standaloneMessages.en },
 }
 
 export const i18n = createInstance()

@@ -129,6 +129,7 @@ fn record_json(row: &sqlx::postgres::PgRow) -> Value {
         "object_type": row.get::<String, _>("object_type"),
         "status": row.get::<String, _>("status"),
         "version": row.get::<i32, _>("version"),
+        "site_id": row.get::<Option<String>, _>("site_id"),
         "payload": row.get::<Value, _>("payload"),
         "linked_refs": row.get::<Value, _>("linked_refs"),
         "source_system": row.get::<Option<String>, _>("source_system"),
@@ -374,6 +375,22 @@ pub async fn create_record(
         .get("source_record_ref")
         .and_then(Value::as_str)
         .map(str::to_string);
+    let site_id = body
+        .get("site_id")
+        .or_else(|| payload.get("site_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if let Some(ref site) = site_id {
+        if !ctx.auth.site_scope.is_empty() && !ctx.auth.site_scope.iter().any(|s| s == site) {
+            tx.rollback().await.ok();
+            return Err(ApiError::forbidden(
+                "SITE_SCOPE_DENIED",
+                format!("actor is not permitted to create records for site `{site}`"),
+            ));
+        }
+    }
 
     if is_dry_run {
         tx.rollback().await.ok();
@@ -385,6 +402,7 @@ pub async fn create_record(
                 "object_type": object_type,
                 "status": status,
                 "version": 1,
+                "site_id": site_id,
                 "payload": payload,
                 "linked_refs": linked_refs,
             }),
@@ -393,14 +411,15 @@ pub async fn create_record(
 
     sqlx::query(
         "INSERT INTO object_records
-            (id, tenant_id, object_type, status, version, payload, linked_refs,
+            (id, tenant_id, object_type, status, version, site_id, payload, linked_refs,
              source_system, source_record_ref, created_by_actor_id, created_by_kind)
-         VALUES ($1, $2, $3, $4, 1, $5, $6, $7, $8, $9, $10)",
+         VALUES ($1, $2, $3, $4, 1, $5, $6, $7, $8, $9, $10, $11)",
     )
     .bind(id)
     .bind(ctx.tenant_id())
     .bind(&object_type)
     .bind(status)
+    .bind(&site_id)
     .bind(&payload)
     .bind(&linked_refs)
     .bind(&source_system)
@@ -450,31 +469,58 @@ pub async fn create_record(
     Ok(json_response(StatusCode::CREATED, rendered))
 }
 
-/// `GET /api/v1/objects/{object_type}/records?limit=N`
+#[derive(Debug, serde::Deserialize, Default)]
+pub struct ObjectsListQuery {
+    pub limit: Option<i64>,
+    pub site_id: Option<String>,
+}
+
+/// `GET /api/v1/objects/{object_type}/records?limit=N&site_id=CODE`
 pub async fn list_records(
     State(state): State<AppState>,
     ctx: ReqCtx,
     Path(object_type): Path<String>,
-    Query(query): Query<LimitQuery>,
+    Query(query): Query<ObjectsListQuery>,
 ) -> ApiResult<Response> {
     require_contract(&object_type)?;
-    let limit = query.resolved(100, 1000);
+    let limit = LimitQuery { limit: query.limit }.resolved(100, 1000);
+    let site_filter = query
+        .site_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
 
     ctx.authorize(&state, Action::Read, Some(&object_type), None)
         .await?;
 
     let mut tx = begin_tenant(state.pool(), ctx.tenant_id()).await?;
-    let rows = sqlx::query(
-        "SELECT * FROM object_records
-          WHERE tenant_id = $1 AND object_type = $2
-          ORDER BY created_at DESC
-          LIMIT $3",
-    )
-    .bind(ctx.tenant_id())
-    .bind(&object_type)
-    .bind(limit)
-    .fetch_all(&mut *tx)
-    .await?;
+    let rows = if let Some(ref site_code) = site_filter {
+        sqlx::query(
+            "SELECT * FROM object_records
+              WHERE tenant_id = $1 AND object_type = $2 AND site_id = $3
+              ORDER BY created_at DESC
+              LIMIT $4",
+        )
+        .bind(ctx.tenant_id())
+        .bind(&object_type)
+        .bind(site_code)
+        .bind(limit)
+        .fetch_all(&mut *tx)
+        .await?
+    } else {
+        sqlx::query(
+            "SELECT * FROM object_records
+              WHERE tenant_id = $1 AND object_type = $2
+              ORDER BY created_at DESC
+              LIMIT $3",
+        )
+        .bind(ctx.tenant_id())
+        .bind(&object_type)
+        .bind(limit)
+        .fetch_all(&mut *tx)
+        .await?
+    };
     tx.commit().await?;
 
     let items: Vec<Value> = rows.iter().map(record_json).collect();

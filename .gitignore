@@ -1,4 +1,7 @@
 /target/
+/target-linux/
+/deploy/.env
+deploy/acceptance-backups/
 node_modules/
 dist/
 playwright-report/

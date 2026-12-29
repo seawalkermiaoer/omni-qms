@@ -3,11 +3,22 @@ import { QA, type Credentials } from './api'
 
 export async function loginAs(page: Page, credentials: Credentials = QA): Promise<void> {
   await page.goto('/')
+  const logout = page.getByRole('button', { name: /^(退出登录|Sign out)$/ })
+  await expect(page.getByLabel(/^(邮箱|Email)$/, { exact: true }).or(logout)).toBeVisible()
+  if (await logout.isVisible()) await logoutFromWorkbench(page)
+  await page.getByRole('combobox', { name: /^(语言|Language)$/, exact: true }).selectOption('zh-CN')
   await page.getByLabel('企业名称', { exact: true }).fill(credentials.company_name)
   await page.getByLabel('邮箱', { exact: true }).fill(credentials.email)
   await page.getByLabel('密码', { exact: true }).fill(credentials.password)
   await page.getByRole('button', { name: '登录质量工作台' }).click()
   await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
+}
+
+export async function logoutFromWorkbench(page: Page): Promise<void> {
+  const response = page.waitForResponse(response => response.url().endsWith('/api/v1/auth/logout'))
+  await page.getByRole('button', { name: /^(退出登录|Sign out)$/, exact: true }).click()
+  expect((await response).status()).toBe(200)
+  await expect(page.getByLabel(/^(邮箱|Email)$/, { exact: true })).toBeVisible()
 }
 
 /** Use the real business menu on desktop and in the mobile drawer. */
