@@ -72,30 +72,34 @@ function ThemeControls({
   accent,
   onModeChange,
   onAccentChange,
+  showAccent = true,
 }: {
   mode: ThemeMode
   accent: ThemeAccent
   onModeChange: (next: ThemeMode) => void
   onAccentChange: (next: ThemeAccent) => void
+  showAccent?: boolean
 }) {
   const { t } = useTranslation()
   const nextMode: ThemeMode = mode === 'light' ? 'dark' : 'light'
   return (
     <div className="theme-controls">
-      <div className="theme-swatches" role="group" aria-label={t('theme.accent')}>
-        {THEME_ACCENTS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className="theme-swatch"
-            style={{ backgroundColor: item.swatch }}
-            aria-label={t(item.labelKey)}
-            title={t(item.labelKey)}
-            aria-pressed={accent === item.id}
-            onClick={() => onAccentChange(item.id)}
-          />
-        ))}
-      </div>
+      {showAccent && (
+        <div className="theme-swatches" role="group" aria-label={t('theme.accent')}>
+          {THEME_ACCENTS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className="theme-swatch"
+              style={{ backgroundColor: item.swatch }}
+              aria-label={t(item.labelKey)}
+              title={t(item.labelKey)}
+              aria-pressed={accent === item.id}
+              onClick={() => onAccentChange(item.id)}
+            />
+          ))}
+        </div>
+      )}
       <button
         type="button"
         className="theme-mode-toggle"
@@ -251,7 +255,7 @@ function AppGate({
 
         <main className="login-shell login-docked-rail">
           <div className="login-rail-top">
-            <ThemeControls mode={themeMode} accent={themeAccent} onModeChange={onModeChange} onAccentChange={onAccentChange} />
+            <ThemeControls mode={themeMode} accent={themeAccent} onModeChange={onModeChange} onAccentChange={onAccentChange} showAccent={false} />
             <LanguageSelector />
           </div>
 
@@ -259,7 +263,6 @@ function AppGate({
             <span className="login-rail-badge">{t('auth.badge')}</span>
             <p className="eyebrow">{branding.subtitle || t('app.subtitle')}</p>
             <h1>{branding.display_name || t('app.title')}</h1>
-            <p className="login-hint">{t('auth.loginHint')}</p>
             {loginError !== null && <p className="login-error" role="alert">{translateError(loginError, 'auth.failed')}</p>}
             <LoginForm onSubmit={handleSubmit} singleTenant={singleTenant} />
             {providers.length > 0 && <div className="sso-buttons" aria-label={t('standalone.ssoLogin')}>
@@ -269,7 +272,6 @@ function AppGate({
 
           <footer className="login-rail-foot">
             <span className="brand-wordmark">OMNI-QMS</span>
-            <span>{t('auth.footerNotice')}</span>
           </footer>
         </main>
       </div>
